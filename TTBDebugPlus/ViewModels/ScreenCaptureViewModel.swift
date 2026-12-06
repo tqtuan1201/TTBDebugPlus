@@ -13,6 +13,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Screen Capture ViewModel
 @Observable
+@MainActor
 final class ScreenCaptureViewModel {
     
     // MARK: - Screenshot State
@@ -47,8 +48,8 @@ final class ScreenCaptureViewModel {
     var isFullscreenPreview: Bool = false
     
     // MARK: - Private
-    private var recordingSource: DispatchSourceTimer?
-    private var elapsedTimer: Timer?
+    @ObservationIgnored nonisolated(unsafe) private var recordingSource: DispatchSourceTimer?
+    @ObservationIgnored nonisolated(unsafe) private var elapsedTimer: Timer?
     private let maxHistoryCount = 50
     private let maxRecordingFrames = 600
     private let timerQueue = DispatchQueue(label: "com.ttbdebug.recording", qos: .utility)
@@ -56,8 +57,8 @@ final class ScreenCaptureViewModel {
     private var captureGeneration: UInt64 = 0
     /// Last screenshot timestamp applied (dedupe rapid onChange fires).
     private var lastHandledScreenshotKey: String?
-    /// Weak ref for recording ticks — avoids retaining ConnectionManager via timer.
-    private weak var recordingConnectionManager: ConnectionManager?
+    /// Weak ref for recording ticks — avoids retaining DeviceDataStore via timer.
+    private weak var recordingDeviceDataStore: DeviceDataStore?
 
     deinit {
         recordingSource?.cancel()
@@ -77,10 +78,8 @@ final class ScreenCaptureViewModel {
     var isRecording: Bool { recordingSession.isActive }
     
     // MARK: - Capture Screenshot
-    func requestCapture(from connectionManager: ConnectionManager) {
-        // Prefer lifecycle + live selected device (not only port-bound isServerRunning)
-        let deviceOnline = connectionManager.selectedDevice?.isOnline(relativeTo: connectionManager.uiNow) == true
-        guard connectionManager.isLifecycleActive, deviceOnline else {
+    func requestCapture(from dataStore: DeviceDataStore) {
+        guard dataStore.selectedDevice?.isOnline == true else {
             isCapturing = false
             if recordingSession.isActive {
                 stopRecording()
@@ -96,8 +95,11 @@ final class ScreenCaptureViewModel {
         let generation = captureGeneration
         
         let quality = isRecording ? 0.4 : 0.7
-        let maxWidth = isRecording ? 750 : 1170
-        connectionManager.requestScreenshot(quality: quality, maxWidth: maxWidth)
+        let scale = isRecording ? 0.5 : 1
+        guard dataStore.requestScreenshot(quality: quality, scale: scale) else {
+            isCapturing = false
+            return
+        }
         
         // Timeout fallback — only clear if this generation is still current
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
@@ -107,8 +109,8 @@ final class ScreenCaptureViewModel {
     }
     
     // MARK: - Handle Received Screenshot
-    func handleScreenshotReceived(_ response: ScreenshotResponsePayload) {
-        let key = "\(response.timestamp)-\(response.imageData.count)"
+    func handleScreenshotReceived(_ response: ScreenFrame) {
+        let key = response.id.uuidString
         guard lastHandledScreenshotKey != key else { return }
         lastHandledScreenshotKey = key
         isCapturing = false
@@ -116,8 +118,7 @@ final class ScreenCaptureViewModel {
         // Decode image on background queue to avoid blocking main thread
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            guard let imageData = Data(base64Encoded: response.imageData),
-                  let image = NSImage(data: imageData) else {
+            guard let image = NSImage(data: response.jpeg) else {
                 print("[TTBDebug] Failed to decode screenshot")
                 return
             }
@@ -126,7 +127,7 @@ final class ScreenCaptureViewModel {
                 image: image,
                 timestamp: Date(timeIntervalSince1970: response.timestamp / 1000),
                 orientation: response.orientation,
-                screenSize: CGSize(width: response.screenWidth, height: response.screenHeight)
+                screenSize: CGSize(width: response.width, height: response.height)
             )
             
             DispatchQueue.main.async {
@@ -157,10 +158,9 @@ final class ScreenCaptureViewModel {
     }
     
     // MARK: - Recording
-    func startRecording(connectionManager: ConnectionManager, interval: TimeInterval = 0.5) {
+    func startRecording(dataStore: DeviceDataStore, interval: TimeInterval = 0.5) {
         guard !recordingSession.isActive else { return }
-        guard connectionManager.isLifecycleActive,
-              connectionManager.selectedDevice?.isOnline(relativeTo: connectionManager.uiNow) == true else {
+        guard dataStore.selectedDevice?.isOnline == true else {
             return
         }
         recordingSession = RecordingSession()
@@ -170,13 +170,13 @@ final class ScreenCaptureViewModel {
         recordingElapsed = 0
         
         // Use DispatchSourceTimer on background queue to avoid main thread blocking.
-        recordingConnectionManager = connectionManager
+        recordingDeviceDataStore = dataStore
         let source = DispatchSource.makeTimerSource(queue: timerQueue)
         source.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(100))
         source.setEventHandler { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
-                guard let cm = self.recordingConnectionManager else {
+                guard let cm = self.recordingDeviceDataStore else {
                     self.stopRecording()
                     return
                 }
@@ -193,7 +193,7 @@ final class ScreenCaptureViewModel {
         elapsedTimer?.tolerance = 0.2
         
         // Capture first frame immediately
-        requestCapture(from: connectionManager)
+        requestCapture(from: dataStore)
     }
     
     func stopRecording() {
@@ -202,7 +202,7 @@ final class ScreenCaptureViewModel {
         recordingSource = nil
         elapsedTimer?.invalidate()
         elapsedTimer = nil
-        recordingConnectionManager = nil
+        recordingDeviceDataStore = nil
         
         if recordingSession.frameCount > 0 {
             showRecordingExport = true
@@ -216,7 +216,7 @@ final class ScreenCaptureViewModel {
         }
         isCapturing = false
         captureGeneration &+= 1
-        recordingConnectionManager = nil
+        recordingDeviceDataStore = nil
     }
     
     var formattedRecordingTime: String {

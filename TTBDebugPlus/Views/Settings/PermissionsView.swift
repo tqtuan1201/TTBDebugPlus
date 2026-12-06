@@ -10,16 +10,19 @@ import SwiftUI
 import AppKit
 
 struct PermissionsView: View {
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
+
+    /// A device reached over Wi-Fi proves the browse works; otherwise macOS may still be
+    /// asking, or access was denied (USB and Simulator do not need it).
+    private var lanDeviceOnline: Bool {
+        dataStore.onlineDevices.contains { $0.connectionChannel == .lan }
+    }
 
     private var localNetworkStatusText: String {
-        if connectionManager.isServerRunning {
-            return "Active — Bonjour is advertising and accepting connections"
+        if lanDeviceOnline {
+            return "Active — a paired device is connected over Wi-Fi"
         }
-        if connectionManager.isLifecycleActive {
-            return "Server lifecycle is on — waiting for network interfaces / Local Network permission"
-        }
-        return "Server stopped — start the server to request Local Network access if needed"
+        return "Needed only for Wi-Fi devices. USB and Simulator work without it."
     }
     
     var body: some View {
@@ -27,7 +30,7 @@ struct PermissionsView: View {
             // Local Network
             Section("Local Network") {
                 HStack(spacing: TTSpacing.md) {
-                    permissionIcon(granted: connectionManager.isServerRunning || connectionManager.isLifecycleActive)
+                    permissionIcon(granted: lanDeviceOnline)
                     
                     VStack(alignment: .leading, spacing: TTSpacing.xxxs) {
                         Text("Local Network Access")
@@ -46,7 +49,7 @@ struct PermissionsView: View {
                     .font(.caption)
                 }
                 
-                Text("DebugKit uses the local network to discover and communicate with iOS devices running the debug bridge SDK via Bonjour (_ttbdebug._tcp).")
+                Text("DebugKit uses the local network to find paired iOS devices on the same Wi-Fi (Bonjour _ttbdebug._tcp). It never accepts connections from the network: the device listens, the Mac connects.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
             }

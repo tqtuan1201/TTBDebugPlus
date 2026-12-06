@@ -205,19 +205,19 @@ struct WelcomeSheet: View {
                 quickStartStep(
                     number: 1,
                     title: "Add TTBaseUIKit to your iOS project",
-                    subtitle: "Via Swift Package Manager or copy the DebugBridge files manually"
+                    subtitle: "Swift Package Manager (3.0.0+) or CocoaPods (~> 3.0)"
                 )
                 
                 quickStartStep(
                     number: 2,
                     title: "Start the Debug Bridge",
-                    subtitle: "Add TTDebugBridge.shared.start() in your AppDelegate"
+                    subtitle: "Call TTDebugBridge.start() at launch, inside #if DEBUG"
                 )
                 
                 quickStartStep(
                     number: 3,
-                    title: "Run both apps on the same network",
-                    subtitle: "DebugKit auto-discovers your iOS device via Bonjour"
+                    title: "Plug in the iPhone or run the Simulator",
+                    subtitle: "USB and Simulator appear on their own; Wi-Fi needs one QR pairing"
                 )
             }
             .padding(.horizontal, TTSpacing.sheetWidePadding)

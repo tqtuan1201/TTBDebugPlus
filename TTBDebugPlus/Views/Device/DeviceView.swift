@@ -9,7 +9,7 @@
 import SwiftUI
 
 struct DeviceView: View {
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @State private var captureVM = ScreenCaptureViewModel()
     
     @State private var darkModeOverride = true
@@ -44,35 +44,35 @@ struct DeviceView: View {
     
     var body: some View {
         Group {
-            if let device = connectionManager.selectedDevice,
-               device.isOnline(relativeTo: connectionManager.uiNow) {
+            if let device = dataStore.selectedDevice,
+               device.isOnline {
                 connectedContent(device: device)
             } else {
                 ConnectionHealthView()
             }
         }
         .background(Color.ttBackground)
-        .onChange(of: connectionManager.selectedDevice?.latestScreenshot?.timestamp) { _, newVal in
-            if let _ = newVal, let screenshot = connectionManager.selectedDevice?.latestScreenshot {
+        .onChange(of: dataStore.selectedDevice?.latestScreenshot?.timestamp) { _, newVal in
+            if let _ = newVal, let screenshot = dataStore.selectedDevice?.latestScreenshot {
                 captureVM.handleScreenshotReceived(screenshot)
             }
         }
-        .onChange(of: connectionManager.selectedDeviceId) { _, _ in
+        .onChange(of: dataStore.selectedDeviceId) { _, _ in
             // Device switch / disconnect — stop recording and avoid cross-device frames
             captureVM.handleDeviceContextLost()
             quickAnnotations.removeAll()
             quickRedoStack.removeAll()
             quickDragPoints.removeAll()
         }
-        .onChange(of: connectionManager.uiNow) { _, _ in
+        .onChange(of: dataStore.uiNow) { _, _ in
             // Soft offline: stop recording when selected device ages out
             if captureVM.isRecording,
-               connectionManager.selectedDevice?.isOnline(relativeTo: connectionManager.uiNow) != true {
+               dataStore.selectedDevice?.isOnline != true {
                 captureVM.handleDeviceContextLost()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .captureScreenshot)) { _ in
-            captureVM.requestCapture(from: connectionManager)
+            captureVM.requestCapture(from: dataStore)
         }
         // Clear ALL annotations when switching screenshots so they never leak
         // onto a different image on copy/save/share.
@@ -136,7 +136,7 @@ struct DeviceView: View {
         .onKeyPress(.leftArrow) { navigateGallery(direction: -1); return .handled }
         .onKeyPress(.rightArrow) { navigateGallery(direction: 1); return .handled }
         .onKeyPress(.space) {
-            captureVM.requestCapture(from: connectionManager); return .handled
+            captureVM.requestCapture(from: dataStore); return .handled
         }
         .onKeyPress(.delete) {
             if let item = captureVM.selectedHistoryItem {
@@ -189,7 +189,7 @@ struct DeviceView: View {
     private func compactHeader(device: DeviceSession) -> some View {
         HStack(spacing: TTSpacing.sm) {
             // Connection status
-            ConnectionIndicator(isConnected: device.isOnline(relativeTo: connectionManager.uiNow))
+            ConnectionIndicator(isConnected: device.isOnline)
             Text(device.displayName)
                 .font(TTFont.labelMedium)
                 .foregroundColor(.ttTextPrimary)
@@ -255,7 +255,7 @@ struct DeviceView: View {
             // ── Capture Group ──
             HStack(spacing: TTSpacing.xxxs) {
                 // Capture
-                Button(action: { captureVM.requestCapture(from: connectionManager) }) {
+                Button(action: { captureVM.requestCapture(from: dataStore) }) {
                     if captureVM.isCapturing {
                         ProgressView().controlSize(.small).scaleEffect(0.6)
                             .frame(width: 14, height: 14)
@@ -701,7 +701,7 @@ struct DeviceView: View {
                     HStack(spacing: TTSpacing.tight) {
                         previewInfoChip(icon: "iphone", text: device.deviceModelString)
                         previewInfoChip(icon: "gear", text: device.osVersionString)
-                        previewInfoChip(icon: "app.badge", text: "v\(device.deviceInfo?.appVersion ?? "—")")
+                        previewInfoChip(icon: "app.badge", text: "v\(device.appVersionText)")
                         previewInfoChip(icon: AppIcon.screen, text: screenResolutionText(for: device))
                     }
                     
@@ -711,7 +711,7 @@ struct DeviceView: View {
                             previewInfoChip(icon: "gear", text: device.osVersionString)
                         }
                         HStack(spacing: TTSpacing.tight) {
-                            previewInfoChip(icon: "app.badge", text: "v\(device.deviceInfo?.appVersion ?? "—")")
+                            previewInfoChip(icon: "app.badge", text: "v\(device.appVersionText)")
                             previewInfoChip(icon: AppIcon.screen, text: screenResolutionText(for: device))
                         }
                     }
@@ -1164,9 +1164,9 @@ struct DeviceView: View {
         VStack(spacing: TTSpacing.xs) {
             infoRow(icon: "iphone", label: "Model", value: device.deviceModelString)
             infoRow(icon: "gear", label: "OS", value: device.osVersionString)
-            infoRow(icon: "app.badge", label: "App", value: "\(device.appNameString) v\(device.deviceInfo?.appVersion ?? "—")")
+            infoRow(icon: "app.badge", label: "App", value: "\(device.appNameString) v\(device.appVersionText)")
             infoRow(icon: AppIcon.screen, label: "Screen", value: screenResolutionText(for: device))
-            infoRow(icon: AppIcon.devTools, label: "SDK", value: device.deviceInfo?.sdkVersion ?? "—")
+            infoRow(icon: AppIcon.devTools, label: "SDK", value: device.sdkVersionString)
             
             if device.isSimulator {
                 HStack(spacing: TTSpacing.xs) {
@@ -1179,17 +1179,16 @@ struct DeviceView: View {
             
             HStack(spacing: TTSpacing.xs) {
                 Image(systemName: "clock").font(.ttIcon(TTIcon.sm)).foregroundColor(.ttTextTertiary).frame(width: 18)
-                Text("Connected").font(TTFont.labelSmall).foregroundColor(.ttTextTertiary)
+                Text(device.isOnline ? "Link state since" : "Offline since").font(TTFont.labelSmall).foregroundColor(.ttTextTertiary)
                 Spacer()
-                Text(device.connectedAt, style: .relative).font(TTFont.codeSmall).foregroundColor(.ttTextSecondary)
+                Text(device.lastChange, style: .relative).font(TTFont.codeSmall).foregroundColor(.ttTextSecondary)
             }
         }
         .padding(.top, TTSpacing.xs)
     }
     
     private func screenResolutionText(for device: DeviceSession) -> String {
-        guard let info = device.deviceInfo else { return "—" }
-        return "\(Int(info.screenWidth))×\(Int(info.screenHeight))pt"
+        device.screenResolutionText
     }
     
     private func infoRow(icon: String, label: String, value: String) -> some View {
@@ -1216,7 +1215,7 @@ struct DeviceView: View {
                 get: { darkModeOverride },
                 set: { newValue in
                     darkModeOverride = newValue
-                    connectionManager.sendCommand(newValue ? "dark_mode_on" : "dark_mode_off")
+                    dataStore.setAppearance(newValue ? "dark" : "light")
                 }
             ))
             .toggleStyle(.switch)
@@ -1539,24 +1538,19 @@ struct DeviceView: View {
         if captureVM.isRecording {
             captureVM.stopRecording()
         } else {
-            captureVM.startRecording(connectionManager: connectionManager, interval: recordingInterval)
+            captureVM.startRecording(dataStore: dataStore, interval: recordingInterval)
         }
     }
     
     private var currentDeviceInfoSnapshot: DeviceInfoSnapshot {
-        guard let device = connectionManager.selectedDevice else { return .empty }
+        guard let device = dataStore.selectedDevice else { return .empty }
         return DeviceInfoSnapshot(
             deviceName: device.displayName,
             osVersion: device.osVersionString,
             appName: device.appNameString,
-            appVersion: device.deviceInfo?.appVersion ?? "—",
-            sdkVersion: device.deviceInfo?.sdkVersion ?? "—",
-            screenResolution: {
-                if let info = device.deviceInfo {
-                    return "\(Int(info.screenWidth))×\(Int(info.screenHeight))pt"
-                }
-                return "—"
-            }(),
+            appVersion: device.appVersionText,
+            sdkVersion: device.sdkVersionString,
+            screenResolution: device.screenResolutionText,
             isSimulator: device.isSimulator
         )
     }
@@ -1564,7 +1558,7 @@ struct DeviceView: View {
 
 #Preview {
     DeviceView()
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 1000, height: 800)
         .preferredColorScheme(.dark)
 }

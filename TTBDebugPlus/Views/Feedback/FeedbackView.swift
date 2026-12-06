@@ -10,7 +10,7 @@ import SwiftUI
 
 struct FeedbackView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @State private var viewModel = FeedbackViewModel()
     @State private var showForm: Bool = false
     
@@ -202,7 +202,7 @@ struct FeedbackView: View {
                 Spacer()
                 
                 Button(action: {
-                    let deviceName = connectionManager.selectedDevice?.displayName ?? "Unknown"
+                    let deviceName = dataStore.selectedDevice?.displayName ?? "Unknown"
                     viewModel.submitReport(deviceName: deviceName)
                     showForm = false
                 }) {
@@ -389,7 +389,7 @@ struct FeedbackReportRow: View {
 #Preview {
     FeedbackView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 1000, height: 700)
         .preferredColorScheme(.dark)
 }

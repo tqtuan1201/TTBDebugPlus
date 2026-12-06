@@ -10,13 +10,13 @@
 import SwiftUI
 
 struct MenuBarDeviceRow: View {
-    @Environment(ConnectionManager.self) private var connectionManager
+    @Environment(DeviceDataStore.self) private var dataStore
     let session: DeviceSession
 
     @State private var isHovered = false
 
-    private var online: Bool { session.isOnline(relativeTo: connectionManager.uiNow) }
-    private var warning: Bool { session.isHeartbeatWarning(relativeTo: connectionManager.uiNow) }
+    private var online: Bool { session.isOnline }
+    private var warning: Bool { session.isLinkWarning }
 
     var body: some View {
         HStack(spacing: TTSpacing.sm) {

@@ -11,29 +11,28 @@ import SwiftUI
 
 struct StatusBarView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
 
     private var hasDevice: Bool {
-        connectionManager.selectedDevice?.isOnline(relativeTo: connectionManager.uiNow) == true
+        dataStore.selectedDevice?.isOnline == true
     }
 
+    /// USB / Simulator / paired LAN are always listened for (AC-2): no device is "waiting",
+    /// not "off".
     private var serverStatusColor: Color {
-        if connectionManager.isServerRunning { return .ttSuccess }
-        if connectionManager.isLifecycleActive { return .ttWarning }
-        return .ttError
+        if dataStore.selectedDevice?.isLinkWarning == true { return .ttWarning }
+        return dataStore.onlineDevices.isEmpty ? .ttTextTertiary : .ttSuccess
     }
 
     private var serverStatusText: String {
-        if connectionManager.isServerRunning { return "ONLINE" }
-        if connectionManager.isLifecycleActive { return "STARTING" }
-        return "OFFLINE"
+        dataStore.onlineDevices.isEmpty ? "WAITING" : "ONLINE"
     }
 
     var body: some View {
         HStack(spacing: 0) {
             // Left side: Server status + device metrics
             HStack(spacing: TTSpacing.lg) {
-                // Server status (lifecycle + advertise honesty)
+                // Link status: any device online
                 HStack(spacing: TTSpacing.xs) {
                     Circle()
                         .fill(serverStatusColor)
@@ -44,7 +43,7 @@ struct StatusBarView: View {
                 }
 
                 // Only show metrics when a device is connected (no more "--" values)
-                if hasDevice, let perf = connectionManager.selectedDevice?.latestPerformance {
+                if hasDevice, let perf = dataStore.selectedDevice?.latestPerformance {
                     // Divider
                     Rectangle()
                         .fill(Color.ttBorder.opacity(0.4))
@@ -77,7 +76,7 @@ struct StatusBarView: View {
 
             // Right side: Connection + events
             HStack(spacing: TTSpacing.md) {
-                let totalEvents = connectionManager.totalAPILogs + connectionManager.totalConsoleLogs
+                let totalEvents = dataStore.totalAPILogs + dataStore.totalConsoleLogs
                 if totalEvents > 0 {
                     Text("\(totalEvents.formatted()) events")
                         .font(TTFont.statusBar)
@@ -88,15 +87,15 @@ struct StatusBarView: View {
                         .frame(width: 1, height: TTIcon.xl)
                 }
 
-                if let device = connectionManager.selectedDevice,
-                   device.isOnline(relativeTo: connectionManager.uiNow) {
+                if let device = dataStore.selectedDevice,
+                   device.isOnline {
                     HStack(spacing: TTSpacing.xs) {
                         ConnectionIndicator(isConnected: true)
                         Text(device.displayName)
                             .font(TTFont.statusBar)
                             .foregroundColor(.ttTextSecondary)
                     }
-                } else if connectionManager.onlineDevices.isEmpty {
+                } else if dataStore.onlineDevices.isEmpty {
                     ConnectionIndicator(isConnected: false, label: "No device")
                 }
             }
@@ -116,6 +115,6 @@ struct StatusBarView: View {
 #Preview {
     StatusBarView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .preferredColorScheme(.dark)
 }

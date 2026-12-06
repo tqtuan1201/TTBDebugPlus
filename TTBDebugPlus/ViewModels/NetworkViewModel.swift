@@ -10,6 +10,7 @@ import SwiftUI
 
 // MARK: - Network ViewModel
 @Observable
+@MainActor
 final class NetworkViewModel {
     
     // MARK: - State
@@ -327,26 +328,26 @@ final class NetworkViewModel {
         ]
     }
     
-    // MARK: - Sync from ConnectionManager
+    // MARK: - Sync from DeviceDataStore
     // MARK: - Incremental Sync (diff-based, O(new) not O(all))
     private var _syncedIds: Set<String> = []
     
-    func syncFromConnectionManager(_ connectionManager: ConnectionManager) {
-        availableDevices = connectionManager.connectedDevices.map { ($0.id, $0.displayName) }
+    func syncFromDeviceDataStore(_ dataStore: DeviceDataStore) {
+        availableDevices = dataStore.connectedDevices.map { ($0.id, $0.displayName) }
 
         // Pause gate — when paused, don't update entries
         guard isLiveStreaming else { return }
         
         var newEntries: [NetworkRequestEntry] = []
         
-        for device in connectionManager.connectedDevices {
+        for device in dataStore.connectedDevices {
             for payload in device.apiLogs where !_syncedIds.contains(payload.id) {
                 newEntries.append(NetworkRequestEntry(
                     from: payload,
                     sourceDeviceId: device.id,
                     sourceDeviceName: device.displayName,
                     appName: device.appNameString,
-                    appVersion: device.deviceInfo?.appVersion ?? ""
+                    appVersion: (device.appVersionString ?? "")
                 ))
             }
         }
@@ -371,22 +372,22 @@ final class NetworkViewModel {
     }
     
     /// Force refresh (used after unpausing or manual refresh)
-    func forceRefresh(_ connectionManager: ConnectionManager) {
+    func forceRefresh(_ dataStore: DeviceDataStore) {
         let wasLive = isLiveStreaming
         isLiveStreaming = true
-        syncFromConnectionManager(connectionManager)
+        syncFromDeviceDataStore(dataStore)
         isLiveStreaming = wasLive
     }
     
     // MARK: - Actions
-    func clearAll(_ connectionManager: ConnectionManager? = nil) {
+    func clearAll(_ dataStore: DeviceDataStore? = nil) {
         entries.removeAll()
         selectedEntry = nil
         pinnedIds.removeAll()
         _syncedIds.removeAll()
         _cachedStats = nil
         // Only clear API/network source data — never wipe console logs
-        connectionManager?.clearAPILogs()
+        dataStore?.clearAPILogs()
     }
     
     func togglePin(_ id: String) {
@@ -401,11 +402,11 @@ final class NetworkViewModel {
         pinnedIds.contains(id)
     }
     
-    func toggleLiveStreaming(_ connectionManager: ConnectionManager) {
+    func toggleLiveStreaming(_ dataStore: DeviceDataStore) {
         isLiveStreaming.toggle()
         if isLiveStreaming {
             // Resuming — do a full resync
-            syncFromConnectionManager(connectionManager)
+            syncFromDeviceDataStore(dataStore)
         }
     }
     
@@ -434,7 +435,7 @@ final class NetworkViewModel {
     
     func generateCURL() -> String? {
         guard let entry = selectedEntry else { return nil }
-        return CURLGenerator.generate(from: APILogPayload(
+        return CURLGenerator.generate(from: APIRecord(
             id: entry.id, timestamp: entry.timestamp,
             method: entry.method, url: entry.url,
             statusCode: entry.statusCode,
@@ -451,7 +452,7 @@ final class NetworkViewModel {
         let grouped = Dictionary(grouping: entries, by: { $0.sourceDeviceName })
         return CURLGenerator.generatePostmanCollection(
             from: entries.map { entry in
-                APILogPayload(
+                APIRecord(
                     id: entry.id, timestamp: entry.timestamp,
                     method: entry.method, url: entry.url,
                     statusCode: entry.statusCode,
@@ -465,11 +466,6 @@ final class NetworkViewModel {
             },
             name: "DebugKit Export (\(grouped.count) device\(grouped.count == 1 ? "" : "s"))"
         )
-    }
-    
-    // MARK: - HAR Export
-    func generateHARExport(stripAuth: Bool = true) -> String {
-        HARGenerator.generate(from: entries, stripAuthHeaders: stripAuth)
     }
     
 }
@@ -503,7 +499,7 @@ struct NetworkRequestEntry: Identifiable {
     
     
     /// Convenience init from API payload
-    init(from payload: APILogPayload, sourceDeviceId: String, sourceDeviceName: String, appName: String, appVersion: String) {
+    init(from payload: APIRecord, sourceDeviceId: String, sourceDeviceName: String, appName: String, appVersion: String) {
         self.id = payload.id
         self.timestamp = payload.timestamp
         self.statusCode = payload.statusCode
@@ -677,93 +673,4 @@ enum SearchScope: String, CaseIterable {
     case url = "URL"
     case body = "Body"
     case headers = "Headers"
-}
-
-// MARK: - HAR Generator
-enum HARGenerator {
-    static func generate(from entries: [NetworkRequestEntry], stripAuthHeaders: Bool = true) -> String {
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        
-        var harEntries: [[String: Any]] = []
-        
-        for entry in entries {
-            let startDate = Date(timeIntervalSince1970: entry.timestamp / 1000)
-            
-            // Request headers
-            var reqHeaders: [[String: String]] = []
-            for (key, value) in entry.requestHeaders {
-                if stripAuthHeaders && key.lowercased() == "authorization" {
-                    reqHeaders.append(["name": key, "value": "[STRIPPED]"])
-                } else {
-                    reqHeaders.append(["name": key, "value": value])
-                }
-            }
-            
-            // Response headers
-            var resHeaders: [[String: String]] = []
-            for (key, value) in entry.responseHeaders {
-                resHeaders.append(["name": key, "value": value])
-            }
-            
-            let harEntry: [String: Any] = [
-                "startedDateTime": isoFormatter.string(from: startDate),
-                "time": entry.durationMs,
-                "request": [
-                    "method": entry.method.uppercased(),
-                    "url": entry.url,
-                    "httpVersion": "HTTP/1.1",
-                    "headers": reqHeaders,
-                    "queryString": [],
-                    "cookies": [],
-                    "headersSize": -1,
-                    "bodySize": entry.requestBody.count,
-                    "postData": entry.requestBody.isEmpty ? [:] : [
-                        "mimeType": entry.requestHeaders["Content-Type"] ?? "application/json",
-                        "text": entry.requestBody
-                    ]
-                ] as [String: Any],
-                "response": [
-                    "status": entry.statusCode,
-                    "statusText": HTTPURLResponse.localizedString(forStatusCode: entry.statusCode),
-                    "httpVersion": "HTTP/1.1",
-                    "headers": resHeaders,
-                    "cookies": [],
-                    "content": [
-                        "size": entry.sizeBytes,
-                        "mimeType": entry.responseHeaders["Content-Type"] ?? "application/json",
-                        "text": entry.responseBody
-                    ] as [String: Any],
-                    "redirectURL": "",
-                    "headersSize": -1,
-                    "bodySize": entry.sizeBytes
-                ] as [String: Any],
-                "cache": [:] as [String: Any],
-                "timings": [
-                    "send": 0,
-                    "wait": entry.durationMs,
-                    "receive": 0
-                ] as [String: Any]
-            ]
-            
-            harEntries.append(harEntry)
-        }
-        
-        let har: [String: Any] = [
-            "log": [
-                "version": "1.2",
-                "creator": [
-                    "name": "DebugKit",
-                    "version": "1.0"
-                ] as [String: Any],
-                "entries": harEntries
-            ] as [String: Any]
-        ]
-        
-        if let data = try? JSONSerialization.data(withJSONObject: har, options: [.prettyPrinted, .sortedKeys]),
-           let str = String(data: data, encoding: .utf8) {
-            return str
-        }
-        return "{}"
-    }
 }

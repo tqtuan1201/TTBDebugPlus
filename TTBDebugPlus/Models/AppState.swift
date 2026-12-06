@@ -18,7 +18,7 @@ class AppState {
     
     // Connection state
     var connectedDevices: [ConnectedDevice] = []
-    var isServerRunning: Bool = false
+    var hasOnlineDevice: Bool = false
     
     // Stats
     var totalEvents: Int = 0
@@ -45,12 +45,6 @@ class AppState {
         selectedTab = .devtools
     }
 
-    /// Prefer Dev Tools when the debug server is not running (tool-first product default).
-    func preferDevToolsWhenServerStopped(serverActive: Bool) {
-        guard !serverActive, selectedTab.requiresLiveServer else { return }
-        openDevToolsMenu()
-    }
-    
     /// Navigate directly to a specific Dev Tool.
     func openDevTool(_ tool: DevTool) {
         requestedDevTool = tool
@@ -113,17 +107,6 @@ enum AppTab: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Tabs that need the debug bridge server (device logs / network / connection).
-    /// Dev Tools and Guide stay fully available while the server is stopped.
-    var requiresLiveServer: Bool {
-        switch self {
-        case .devtools, .guide:
-            return false
-        case .console, .network, .device, .performance, .feedback, .connectionHealth:
-            return true
-        }
-    }
-    
     /// Tabs shown in the main tab bar (excludes guide and connectionHealth — sidebar-only)
     static var tabBarCases: [AppTab] {
         allCases.filter { $0 != .guide && $0 != .connectionHealth }
@@ -152,15 +135,6 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Sidebar rows that need the live debug bridge server.
-    var requiresLiveServer: Bool {
-        switch self {
-        case .devtools:
-            return false
-        case .devices, .logs, .network, .performance, .connectionHealth:
-            return true
-        }
-    }
 }
 
 // MARK: - Connected Device Model

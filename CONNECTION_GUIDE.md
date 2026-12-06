@@ -1,17 +1,43 @@
 # Connection Guide — iOS ↔ DebugKit
 
-A quick reference for connecting your iOS app to DebugKit on Mac. For the full step-by-step integration (SPM, sending logs, etc.), see [README.md](README.md). This page is just about **connecting**.
+A quick reference for connecting your iOS app to DebugKit on Mac. For the full integration (SPM, sending logs and API calls), see [README.md](README.md). This page is only about **connecting**. Wire format and security: [Protocol/PROTOCOL.md](Protocol/PROTOCOL.md).
 
 ## TL;DR
 
-1. Add `TTBaseUIKit` to your iOS app (SPM).
-2. Add 2 keys to your iOS app's Info.plist (see below).
-3. Call `TTDebugBridge.shared.start()`.
-4. Open **DebugKit** on your Mac, same Wi-Fi as your iPhone. Done — it connects automatically.
+1. Add `TTBaseUIKit` 3.0 to your iOS app (SPM `from: "3.0.0"` or CocoaPods `~> 3.0`, iOS 15+).
+2. Call `TTDebugBridge.start()` at launch, inside `#if DEBUG`.
+3. Open **DebugKit** on your Mac. A device on **USB** or a **Simulator** app appears on its own — no button, no Info.plist key, no permission prompt.
+4. For **Wi-Fi** or **Relay**: pair once with a QR (below).
 
-## Setup (once)
+The device listens; the Mac connects. There is no server to start on the Mac.
 
-**Info.plist** — required, or the SDK can never discover your Mac:
+## Code
+
+```swift
+#if DEBUG
+import TTBaseUIKit
+
+// In application(_:didFinishLaunchingWithOptions:) or your App's init
+TTDebugBridge.start()                                   // USB + Simulator + paired Wi-Fi
+// TTDebugBridge.start(.init(relay: URL(string: "wss://relay.example.com")))  // + relay
+// TTDebugBridge.start(.init(lan: false))               // USB + Simulator only
+#endif
+```
+
+`start()` is safe to call more than once and from any thread. `stop()` closes everything; `restart()` starts again with the last config.
+
+## 4 ways to connect
+
+| Path | When | Setup |
+|---|---|---|
+| **USB** | iPhone plugged into the Mac | None. Paired automatically over the cable on first connect. |
+| **Simulator** | App running in the iOS Simulator on this Mac | None. |
+| **Wi-Fi (LAN)** | Same Wi-Fi, no cable | Pair once: Mac → **Pair with QR…** (device menu or Connection Health); iPhone → Debug Bridge panel → **Scan**. Needs the 2 Info.plist keys below. |
+| **Relay** | Different networks (remote / WFH) | Mac → Settings → Relay, enter the relay URL (or host it from this Mac). Then pair with QR — the code carries the relay URL. |
+
+When more than one path works, DebugKit uses USB, then Simulator, then Wi-Fi, then Relay, and switches without losing records.
+
+**Info.plist** — only for Wi-Fi. iOS asks for Local Network access only after the first QR pairing, never before:
 ```xml
 <key>NSLocalNetworkUsageDescription</key>
 <string>Required for connecting to DebugKit on macOS to stream debug logs.</string>
@@ -21,48 +47,28 @@ A quick reference for connecting your iOS app to DebugKit on Mac. For the full s
 </array>
 ```
 
-**Code** — wrap in `#if DEBUG` so it never ships to production:
+**Pairing in code** (if you show your own scanner): `try TTDebugBridge.pair(fromQR: code)`. QR codes expire after 5 minutes. Forget a Mac with `TTDebugBridge.unpair(macId:)`; list them with `TTDebugBridge.pairedMacs`.
+
+## Security
+
+Every session is authenticated with HMAC-SHA256 from the pairing secret (kept in the Keychain on both sides). A relay only forwards bytes — it cannot read or forge a session. See [PROTOCOL.md](Protocol/PROTOCOL.md).
+
+## How to tell which path is active
+
+Each device in the sidebar shows a channel badge: **USB**, **SIM**, **LAN** or **Relay**, with a green dot while live. In the app, watch the state:
+
 ```swift
-#if DEBUG
-TTDebugBridge.shared.start()
-#endif
+for await state in TTDebugBridge.states {
+    // .idle, .listening(port:), .live(peer) — peer.path is .usb/.simulator/.lan/.relay —, .suspended, .failed
+}
 ```
-
-That's it. The rest of this page covers what to do when the automatic path doesn't work.
-
-## 4 ways to connect
-
-| Method | When to use | How |
-|---|---|---|
-| **Bonjour (automatic)** | Default — same Wi-Fi network | Nothing — happens on its own after `start()` |
-| **Manual Connect** | Bonjour blocked (corporate Wi-Fi, VPN) | Debug Bridge panel → **Enter IP** → type Mac's IP:port shown in DebugKit → Connection Health |
-| **QR — LAN Pairing** | Quick one-time connect, both devices in the same room | DebugKit → Connection Health → scan the QR via **TTBaseDebugKit → SCAN QR CODE** (fastest) or **Debug Bridge → Scan QR** |
-| **QR — Relay Config** *(new)* | Different networks (remote/WFH), or you want it to "just work" every launch without re-typing anything | DebugKit → Settings → Relay → scan once via **TTBaseDebugKit → SCAN QR CODE** or Debug Bridge → Scan QR. Saved permanently — reconnects automatically on every future launch, even after a rebuild |
-
-Manual Connect and both QR types run **alongside** Bonjour, not instead of it — if more than one path finds a route, all of them stay connected (by design, not a bug).
-
-**Setting the relay via code instead of QR:**
-```swift
-TTDebugBridge.shared.config.relayHost = "192.168.1.10"
-TTDebugBridge.shared.config.relayPort = 51820
-```
-A relay set this way in code always takes priority over anything previously saved from a QR scan.
-
-## How to tell which channel is active
-
-Open DebugKit — each device in the sidebar shows a small colored icon:
-- 🔵 **Bonjour** — direct local connection
-- 🟣 **Relay** — connected through this Mac's own Relay Server
-- 🟣 (faded) **Relay (Remote)** — you're viewing a device that's actually connected to a *different* Mac, through your Relay Client
-
-The icon updates automatically if a device switches channels (e.g. it drops Wi-Fi and reconnects via a configured relay).
 
 ## Troubleshooting (top 3)
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Console shows `NoAuth -65555` | Missing/incorrect Info.plist keys | Add the 2 keys above, delete the app from the device, run again |
-| Device never appears in DebugKit | Not on the same Wi-Fi, or Server isn't running on Mac | Check both are on the same network; check DebugKit menu bar shows "Server Running" |
-| Debug Bridge panel shows **"Permission Denied"** | iOS Local Network permission was denied | Tap **Open Settings** in the panel → enable Local Network → back in app, tap **Reset Connection** |
+| USB / Simulator device never appears | `start()` not called, or a Release build | Check `TTDebugBridge.start()` runs in the DEBUG build; `TTDebugBridge.state` should be `.listening` |
+| Wi-Fi device shows "Needs pairing" | Not paired yet, or the pairing was removed | Mac → **Pair with QR…**, scan from the Debug Bridge panel |
+| Wi-Fi never connects after pairing | Local Network access denied, or the Info.plist keys are missing | iPhone Settings → Privacy & Security → Local Network → enable the app; check both keys above |
 
-More detail: `README.md` → Troubleshooting section, or the in-app **Integration Guide** tab in DebugKit.
+More detail: [README.md](README.md) → Troubleshooting, or the in-app **Integration Guide** tab in DebugKit.

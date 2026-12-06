@@ -11,7 +11,7 @@ import Charts
 
 struct PerformanceView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @State private var viewModel = PerformanceViewModel()
     
     var body: some View {
@@ -120,24 +120,24 @@ struct PerformanceView: View {
         }
         .background(Color.ttBackground)
         .onAppear {
-            viewModel.syncMetrics(from: connectionManager)
-            viewModel.analyzeAPIs(from: connectionManager.allAPILogs)
+            viewModel.syncMetrics(from: dataStore)
+            viewModel.analyzeAPIs(from: dataStore.allAPILogs)
         }
-        .onChange(of: connectionManager.totalAPILogs + connectionManager.totalConsoleLogs) {
-            viewModel.syncMetrics(from: connectionManager)
-            viewModel.analyzeAPIs(from: connectionManager.allAPILogs)
+        .onChange(of: dataStore.totalAPILogs + dataStore.totalConsoleLogs) {
+            viewModel.syncMetrics(from: dataStore)
+            viewModel.analyzeAPIs(from: dataStore.allAPILogs)
         }
-        .onChange(of: connectionManager.totalPerformanceMetrics) {
-            viewModel.syncMetrics(from: connectionManager)
+        .onChange(of: dataStore.totalPerformanceMetrics) {
+            viewModel.syncMetrics(from: dataStore)
         }
-        .onChange(of: connectionManager.selectedDeviceId) {
+        .onChange(of: dataStore.selectedDeviceId) {
             viewModel.resetMetrics()
-            viewModel.syncMetrics(from: connectionManager)
-            viewModel.analyzeAPIs(from: connectionManager.allAPILogs)
+            viewModel.syncMetrics(from: dataStore)
+            viewModel.analyzeAPIs(from: dataStore.allAPILogs)
         }
-        .onChange(of: connectionManager.uiNow) {
+        .onChange(of: dataStore.uiNow) {
             // Pull latest metrics on shared connection clock (no private timer)
-            viewModel.syncMetrics(from: connectionManager)
+            viewModel.syncMetrics(from: dataStore)
         }
     }
     
@@ -343,7 +343,7 @@ struct PerformanceView: View {
 #Preview {
     PerformanceView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 1100, height: 900)
         .preferredColorScheme(.dark)
 }

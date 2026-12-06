@@ -10,6 +10,7 @@ import SwiftUI
 
 // MARK: - Performance ViewModel
 @Observable
+@MainActor
 final class PerformanceViewModel {
     
     // MARK: - State
@@ -39,9 +40,9 @@ final class PerformanceViewModel {
     private var lastMetricsTimestamp: TimeInterval?
     private var lastAnalysisSignature: String?
     
-    // MARK: - Sync from ConnectionManager
-    func syncMetrics(from connectionManager: ConnectionManager) {
-        guard let perf = connectionManager.selectedDevice?.latestPerformance else { return }
+    // MARK: - Sync from DeviceDataStore
+    func syncMetrics(from dataStore: DeviceDataStore) {
+        guard let perf = dataStore.selectedDevice?.latestPerformance else { return }
         guard lastMetricsTimestamp != perf.timestamp else { return }
         lastMetricsTimestamp = perf.timestamp
         
@@ -66,7 +67,7 @@ final class PerformanceViewModel {
     }
     
     // MARK: - Analyze API logs
-    func analyzeAPIs(from entries: [APILogPayload]) {
+    func analyzeAPIs(from entries: [APIRecord]) {
         guard !entries.isEmpty else {
             resetAPIAnalytics()
             return

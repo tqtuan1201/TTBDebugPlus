@@ -11,7 +11,7 @@ import Foundation
 // MARK: - cURL Generator
 enum CURLGenerator {
     /// Generate a cURL command from an API log payload
-    static func generate(from log: APILogPayload) -> String {
+    static func generate(from log: APIRecord) -> String {
         var parts: [String] = ["curl"]
         
         // Method
@@ -37,7 +37,7 @@ enum CURLGenerator {
     }
     
     /// Generate Postman collection JSON from API logs
-    static func generatePostmanCollection(from logs: [APILogPayload], name: String = "DebugKit Export") -> String {
+    static func generatePostmanCollection(from logs: [APIRecord], name: String = "DebugKit Export") -> String {
         var items: [[String: Any]] = []
         
         for log in logs {

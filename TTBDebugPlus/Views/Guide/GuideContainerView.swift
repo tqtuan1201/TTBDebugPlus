@@ -80,7 +80,7 @@ enum GuideTab: String, CaseIterable {
 
 #Preview {
     GuideContainerView()
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 900, height: 700)
         .preferredColorScheme(.dark)
 }

@@ -74,7 +74,7 @@ struct TutorialGuideView: View {
     private var prerequisiteBanner: some View {
         TTBanner(
             kind: .info,
-            message: "This assumes your iOS app already has the SDK added and TTDebugBridge.shared.start() is called. Not done yet? See the Integration Guide tab first.",
+            message: "This assumes your iOS app already has the SDK added and TTDebugBridge.start() is called. Not done yet? See the Integration Guide tab first.",
             title: "Before you start"
         )
     }
@@ -92,16 +92,16 @@ struct TutorialGuideView: View {
                 methodCard(
                     method: .bonjour,
                     icon: "antenna.radiowaves.left.and.right",
-                    tint: .ttChannelBonjourForeground,
-                    title: "Bonjour",
-                    subtitle: "Same Wi-Fi — fully automatic"
+                    tint: .ttChannelLanForeground,
+                    title: "Wi-Fi",
+                    subtitle: "Same Wi-Fi — pair with a QR once"
                 )
                 methodCard(
                     method: .relay,
                     icon: "globe",
                     tint: .ttChannelRelayForeground,
                     title: "Relay",
-                    subtitle: "Any network — scan a QR once"
+                    subtitle: "Any network — through your relay server"
                 )
             }
         }
@@ -147,7 +147,7 @@ struct TutorialGuideView: View {
 
     @ViewBuilder
     private func walkthrough(for method: TutorialMethod) -> some View {
-        CardView(title: method == .bonjour ? "BONJOUR — 3 STEPS" : "RELAY — 3 STEPS") {
+        CardView(title: method == .bonjour ? "WI-FI — 3 STEPS" : "RELAY — 3 STEPS") {
             let methodSteps = steps(for: method)
             VStack(alignment: .leading, spacing: TTSpacing.lg) {
                 ForEach(Array(methodSteps.enumerated()), id: \.offset) { index, step in
@@ -194,11 +194,12 @@ struct TutorialGuideView: View {
                     .font(TTFont.bodySmall)
                     .foregroundColor(.ttTextSecondary)
                 HStack(spacing: TTSpacing.sm) {
-                    ChannelChip(channel: .bonjour, style: .compact)
+                    ChannelChip(channel: .usb, style: .compact)
+                    ChannelChip(channel: .simulator, style: .compact)
+                    ChannelChip(channel: .lan, style: .compact)
                     ChannelChip(channel: .relay(isRemoteView: false), style: .compact)
-                    ChannelChip(channel: .relay(isRemoteView: true), style: .compact)
                 }
-                Text("The badge tells you which path it's using — helpful if you set up both.")
+                Text("The badge tells you which path it's using. With several paths, DebugKit picks USB, then Simulator, then Wi-Fi, then Relay.")
                     .font(TTFont.labelSmall)
                     .foregroundColor(.ttTextTertiary)
             }
@@ -221,12 +222,12 @@ struct TutorialGuideView: View {
             )
             TTBanner(
                 kind: .warning,
-                message: "Check both devices share the same Wi-Fi network, and that Server is On in DebugKit (sidebar or menu bar).",
+                message: "USB and Simulator need nothing — check the app called TTDebugBridge.start() in a DEBUG build. On Wi-Fi, check both devices share the same network and the device is paired (Connection Health → Pair with QR…).",
                 title: "Device never appears"
             )
             TTBanner(
                 kind: .warning,
-                message: "On iPhone: Settings → Privacy & Security → Local Network → enable for this app. Reopen the app, then tap Reset Connection in the Debug Bridge panel.",
+                message: "On iPhone: Settings → Privacy & Security → Local Network → enable for this app, then reopen the app. USB still works without it.",
                 title: "iOS asked for \"Local Network\" access and you tapped Don't Allow"
             )
         }
@@ -240,35 +241,35 @@ struct TutorialGuideView: View {
             return [
                 TutorialStep(
                     title: "Same Wi-Fi",
-                    detail: "Connect your iPhone and this Mac to the same Wi-Fi network.",
+                    detail: "Connect your iPhone and this Mac to the same Wi-Fi network. (USB and Simulator need no setup at all — they show up on their own.)",
                     icon: "wifi"
                 ),
                 TutorialStep(
-                    title: "Turn on the Server",
-                    detail: "In DebugKit, make sure Server is On (sidebar toggle or menu bar icon).",
-                    icon: "power"
+                    title: "Pair once with a QR",
+                    detail: "On the Mac choose Pair with QR… (device menu or Connection Health). On the iPhone open the Debug Bridge panel → Scan and point the camera at the code. Codes expire after 5 minutes.",
+                    icon: "qrcode.viewfinder"
                 ),
                 TutorialStep(
-                    title: "Wait a few seconds",
-                    detail: "Your device appears automatically in the sidebar — nothing to tap on iPhone.",
+                    title: "Done — remembered",
+                    detail: "From now on the Mac reconnects to this device on Wi-Fi by itself. Unpair any time from Connection Health.",
                     icon: "checkmark.circle"
                 )
             ]
         case .relay:
             return [
                 TutorialStep(
-                    title: "Relay turns on with the Server",
-                    detail: "In DebugKit: Settings → Relay — it's already listening once the main Server is on, no separate switch.",
+                    title: "Set the relay URL",
+                    detail: "In DebugKit: Settings → Relay, enter your relay server (or host it from this Mac). The relay only forwards bytes — it cannot read or forge a session.",
                     icon: "arrow.triangle.2.circlepath"
                 ),
                 TutorialStep(
-                    title: "Scan the QR from your iPhone",
-                    detail: "On iPhone: open the Debug Bridge panel → Scan QR → point the camera at the QR code shown in Settings → Relay.",
+                    title: "Pair with QR",
+                    detail: "Pair with QR… now carries the relay URL. Scan it from the Debug Bridge panel on the iPhone — the same pairing as Wi-Fi.",
                     icon: "qrcode.viewfinder"
                 ),
                 TutorialStep(
-                    title: "Done — saved for good",
-                    detail: "Your iPhone reconnects through the relay automatically on every future launch, even on a different network.",
+                    title: "Done — any network",
+                    detail: "When USB, Simulator and Wi-Fi are not reachable, the Mac dials the device through the relay automatically.",
                     icon: "checkmark.seal"
                 )
             ]

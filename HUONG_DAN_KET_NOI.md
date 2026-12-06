@@ -1,17 +1,43 @@
 # Hướng dẫn kết nối — iOS ↔ TTBDebugPlus
 
-Tài liệu ngắn gọn về cách kết nối app iOS với TTBDebugPlus trên Mac. Muốn xem hướng dẫn tích hợp đầy đủ (thêm SDK, gửi log...) thì xem [README.md](README.md). Trang này chỉ nói về **kết nối**.
+Tài liệu ngắn về cách nối app iOS với TTBDebugPlus trên Mac. Hướng dẫn tích hợp đầy đủ (thêm SDK, gửi log và API) nằm ở [README.md](README.md). Trang này chỉ nói về **kết nối**. Định dạng dữ liệu và bảo mật: [Protocol/PROTOCOL.md](Protocol/PROTOCOL.md).
 
 ## Tóm tắt nhanh
 
-1. Thêm `TTBaseUIKit` vào app iOS (qua SPM).
-2. Thêm 2 key vào Info.plist của app iOS (xem bên dưới).
-3. Gọi `TTDebugBridge.shared.start()`.
-4. Mở **TTBDebugPlus** trên Mac, cùng mạng Wi-Fi với iPhone. Xong — tự kết nối, không cần làm gì thêm.
+1. Thêm `TTBaseUIKit` 3.0 vào app iOS (SPM `from: "3.0.0"` hoặc CocoaPods `~> 3.0`, iOS 15 trở lên).
+2. Gọi `TTDebugBridge.start()` lúc app khởi động, đặt trong `#if DEBUG`.
+3. Mở **TTBDebugPlus** trên Mac. Máy cắm **USB** hoặc app chạy trên **Simulator** tự hiện ra — không cần bấm gì, không cần key Info.plist, không có hộp thoại xin quyền.
+4. Muốn dùng **Wi-Fi** hoặc **Relay**: ghép một lần bằng mã QR (xem bên dưới).
 
-## Cài đặt (làm 1 lần)
+Thiết bị mở cổng chờ, Mac là bên chủ động nối vào. Trên Mac không có "server" nào cần bật.
 
-**Info.plist** — bắt buộc, thiếu thì SDK không bao giờ tìm được Mac:
+## Code
+
+```swift
+#if DEBUG
+import TTBaseUIKit
+
+// Trong application(_:didFinishLaunchingWithOptions:) hoặc init của App
+TTDebugBridge.start()                                   // USB + Simulator + Wi-Fi đã ghép
+// TTDebugBridge.start(.init(relay: URL(string: "wss://relay.example.com")))  // thêm relay
+// TTDebugBridge.start(.init(lan: false))               // chỉ USB + Simulator
+#endif
+```
+
+Gọi `start()` nhiều lần, từ luồng nào cũng được. `stop()` đóng hết; `restart()` chạy lại với cấu hình lần trước.
+
+## 4 cách kết nối
+
+| Đường | Khi nào | Cần làm gì |
+|---|---|---|
+| **USB** | iPhone cắm cáp vào Mac | Không gì cả. Lần đầu cắm cáp tự ghép. |
+| **Simulator** | App chạy trên iOS Simulator của chính Mac này | Không gì cả. |
+| **Wi-Fi (LAN)** | Cùng mạng Wi-Fi, không cắm cáp | Ghép một lần: Mac → **Pair with QR…** (menu thiết bị hoặc Connection Health); iPhone → màn Debug Bridge → **Scan**. Cần 2 key Info.plist bên dưới. |
+| **Relay** | Khác mạng (làm từ xa, ở nhà) | Mac → Settings → Relay, nhập URL relay (hoặc chạy relay ngay trên Mac này). Sau đó ghép QR — mã QR mang theo URL relay. |
+
+Khi có nhiều đường cùng dùng được, TTBDebugPlus ưu tiên USB, rồi Simulator, rồi Wi-Fi, rồi Relay, và đổi đường mà không mất log.
+
+**Info.plist** — chỉ cần cho Wi-Fi. iOS chỉ hỏi quyền Local Network sau lần ghép QR đầu tiên, không bao giờ hỏi trước:
 ```xml
 <key>NSLocalNetworkUsageDescription</key>
 <string>Required for connecting to TTBDebugPlus on macOS to stream debug logs.</string>
@@ -21,48 +47,28 @@ Tài liệu ngắn gọn về cách kết nối app iOS với TTBDebugPlus trên
 </array>
 ```
 
-**Code** — bọc trong `#if DEBUG` để không lọt vào bản production:
+**Ghép bằng code** (khi app tự làm màn quét QR): `try TTDebugBridge.pair(fromQR: code)`. Mã QR hết hạn sau 5 phút. Bỏ ghép một Mac bằng `TTDebugBridge.unpair(macId:)`; xem danh sách bằng `TTDebugBridge.pairedMacs`.
+
+## Bảo mật
+
+Mỗi phiên được xác thực bằng HMAC-SHA256 từ khoá ghép (lưu trong Keychain ở cả hai bên). Relay chỉ chuyển byte, không đọc được và không giả được phiên. Xem [PROTOCOL.md](Protocol/PROTOCOL.md).
+
+## Biết đang dùng đường nào
+
+Mỗi thiết bị ở sidebar có nhãn kênh **USB**, **SIM**, **LAN** hoặc **Relay**, kèm chấm xanh khi đang nối. Trong app có thể theo dõi trạng thái:
+
 ```swift
-#if DEBUG
-TTDebugBridge.shared.start()
-#endif
+for await state in TTDebugBridge.states {
+    // .idle, .listening(port:), .live(peer) — peer.path là .usb/.simulator/.lan/.relay —, .suspended, .failed
+}
 ```
 
-Vậy là xong phần cài đặt. Phần còn lại của trang này dành cho lúc đường tự động không hoạt động.
+## Xử lý sự cố (3 lỗi hay gặp)
 
-## 4 cách để kết nối
-
-| Cách | Khi nào dùng | Làm thế nào |
+| Triệu chứng | Nguyên nhân | Cách sửa |
 |---|---|---|
-| **Bonjour (tự động)** | Mặc định — cùng mạng Wi-Fi | Không cần làm gì — tự chạy sau khi gọi `start()` |
-| **Nhập tay (Manual Connect)** | Bonjour bị chặn (mạng công ty, VPN) | Vào Debug Bridge panel → **Enter IP** → nhập IP:port của Mac (xem ở TTBDebugPlus → Connection Health) |
-| **QR — Ghép nối LAN** | Kết nối nhanh 1 lần, 2 máy ở gần nhau | TTBDebugPlus → Connection Health → quét QR qua **TTBaseDebugKit → SCAN QR CODE** (nhanh nhất) hoặc **Debug Bridge → Scan QR** |
-| **QR — Cấu hình Relay** *(mới)* | Khác mạng (làm từ xa/WFH), hoặc muốn tự kết nối mỗi lần mở app mà không cần nhập lại | TTBDebugPlus → Settings → Relay → quét 1 lần qua **TTBaseDebugKit → SCAN QR CODE** hoặc Debug Bridge → Scan QR. Lưu vĩnh viễn — tự kết nối lại mỗi lần mở app sau, kể cả sau khi build lại |
+| Máy USB / Simulator không hiện | Chưa gọi `start()`, hoặc đang chạy bản Release | Kiểm tra `TTDebugBridge.start()` có chạy trong bản DEBUG; `TTDebugBridge.state` phải là `.listening` |
+| Máy Wi-Fi báo "Needs pairing" | Chưa ghép, hoặc đã bỏ ghép | Mac → **Pair with QR…**, quét từ màn Debug Bridge |
+| Đã ghép mà Wi-Fi vẫn không nối | Bị từ chối quyền Local Network, hoặc thiếu key Info.plist | iPhone: Cài đặt → Quyền riêng tư & Bảo mật → Mạng cục bộ → bật cho app; kiểm tra 2 key ở trên |
 
-Nhập tay và cả 2 loại QR chạy **song song** với Bonjour, không thay thế — nếu có nhiều đường cùng tìm ra kết nối, tất cả đều được giữ (thiết kế có chủ đích, không phải lỗi).
-
-**Set relay bằng code thay vì quét QR:**
-```swift
-TTDebugBridge.shared.config.relayHost = "192.168.1.10"
-TTDebugBridge.shared.config.relayPort = 51820
-```
-Relay set bằng code kiểu này luôn được ưu tiên hơn bất kỳ cấu hình nào đã lưu từ QR trước đó.
-
-## Làm sao biết đang kết nối qua kênh nào
-
-Mở TTBDebugPlus — mỗi thiết bị trong sidebar có 1 icon màu nhỏ:
-- 🔵 **Bonjour** — kết nối trực tiếp trong mạng LAN
-- 🟣 **Relay** — kết nối qua Relay Server của chính Mac này
-- 🟣 (mờ hơn) **Relay (Remote)** — đang xem 1 thiết bị thực ra đang nối vào **Mac khác**, thông qua Relay Client của mình
-
-Icon tự cập nhật nếu thiết bị đổi kênh (vd rớt Wi-Fi rồi tự nối lại qua relay đã cấu hình).
-
-## Xử lý sự cố nhanh (3 lỗi hay gặp)
-
-| Hiện tượng | Nguyên nhân | Cách sửa |
-|---|---|---|
-| Console báo `NoAuth -65555` | Thiếu/sai key trong Info.plist | Thêm đủ 2 key ở trên, xoá app khỏi máy, chạy lại |
-| Thiết bị không hiện trong TTBDebugPlus | Không cùng Wi-Fi, hoặc Server chưa bật trên Mac | Kiểm tra 2 máy cùng mạng; kiểm tra menu bar TTBDebugPlus có hiện "Server Running" |
-| Debug Bridge panel báo **"Permission Denied"** | iOS đã từ chối quyền Local Network | Bấm **Open Settings** ngay trong panel → bật Local Network → quay lại app bấm **Reset Connection** |
-
-Chi tiết hơn: xem mục Troubleshooting trong `README.md`, hoặc tab **Integration Guide** ngay trong TTBDebugPlus.
+Chi tiết hơn: [README.md](README.md) → Troubleshooting, hoặc tab **Integration Guide** trong TTBDebugPlus.

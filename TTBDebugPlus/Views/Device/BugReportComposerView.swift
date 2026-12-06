@@ -10,7 +10,7 @@ import SwiftUI
 
 struct BugReportComposerView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     
     @State private var report: BugReport
     @State private var showCopiedToast = false
@@ -422,19 +422,14 @@ struct BugReportComposerView: View {
     
     // MARK: - Actions
     private func populateDeviceInfo() {
-        guard let device = connectionManager.selectedDevice else { return }
+        guard let device = dataStore.selectedDevice else { return }
         report.deviceInfo = DeviceInfoSnapshot(
             deviceName: device.displayName,
             osVersion: device.osVersionString,
             appName: device.appNameString,
-            appVersion: device.deviceInfo?.appVersion ?? "—",
-            sdkVersion: device.deviceInfo?.sdkVersion ?? "—",
-            screenResolution: {
-                if let info = device.deviceInfo {
-                    return "\(Int(info.screenWidth))×\(Int(info.screenHeight))pt"
-                }
-                return "—"
-            }(),
+            appVersion: device.appVersionText,
+            sdkVersion: device.sdkVersionString,
+            screenResolution: device.screenResolutionText,
             isSimulator: device.isSimulator
         )
     }
@@ -487,7 +482,7 @@ struct BugReportComposerView: View {
 
 #Preview {
     BugReportComposerView()
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 700, height: 800)
         .preferredColorScheme(.dark)
 }

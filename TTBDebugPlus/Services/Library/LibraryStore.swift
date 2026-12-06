@@ -4,7 +4,7 @@
 //
 //  Created by TuanTruong on 2026-06-16.
 //  Observable facade injected via `.environment`, mirroring the app's existing
-//  manager pattern (ConnectionManager / SessionManager / StorageManager).
+//  manager pattern (DeviceDataStore / SessionManager / StorageManager).
 //  Owns the Library ModelContainer and exposes the main-context repository.
 //
 

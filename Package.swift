@@ -26,6 +26,11 @@ let package = Package(
         .library(
             name: "DesignSystemTools",
             targets: ["DesignSystemTools"]
+        ),
+        // Wire Protocol v1 (Protocol/PROTOCOL.md): envelope, crypto, resume, liveness, scheduler.
+        .library(
+            name: "DebugCore",
+            targets: ["DebugCore"]
         )
     ],
     targets: [
@@ -36,6 +41,7 @@ let package = Package(
         .target(
             name: "LocalhostTools",
             path: "TTBDebugPlus",
+            exclude: ["Assets.xcassets", "Resources"],
             sources: [
                 "Models/Localhost/LocalhostModels.swift",
                 "Services/DevTools/Engines/Localhost/LocalhostPortScanner.swift",
@@ -47,6 +53,7 @@ let package = Package(
         .target(
             name: "ColorPickerTools",
             path: "TTBDebugPlus",
+            exclude: ["Assets.xcassets", "Resources"],
             sources: [
                 "Models/DevTools/ColorPickerModels.swift",
                 "Services/DevTools/Engines/ColorPicker/ColorFormatEngine.swift",
@@ -80,6 +87,17 @@ let package = Package(
             name: "DesignSystemToolsTests",
             dependencies: ["DesignSystemTools"],
             path: "Tests/DesignSystemToolsTests"
+        ),
+        .target(
+            name: "DebugCore",
+            path: "TTBDebugPlus/Services",
+            sources: ["Wire", "Transport", "Session", "Store"],
+            linkerSettings: [.linkedLibrary("sqlite3")]
+        ),
+        .testTarget(
+            name: "DebugCoreTests",
+            dependencies: ["DebugCore"],
+            path: "Tests/DebugCoreTests"
         )
     ]
 )

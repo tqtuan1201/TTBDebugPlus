@@ -13,7 +13,7 @@ import SwiftUI
 
 struct TabBarView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
 
     var body: some View {
         HStack(spacing: 0) {
@@ -26,15 +26,10 @@ struct TabBarView: View {
             // Tab Items (excluding Guide — sidebar-only)
             HStack(spacing: 0) {
                 ForEach(Array(AppTab.tabBarCases.enumerated()), id: \.element.id) { index, tab in
-                    let needsServer = tab.requiresLiveServer
-                    let serverOff = !connectionManager.isServerRunning
-                    let isGated = needsServer && serverOff
-
                     TabItemView(
                         tab: tab,
                         isSelected: appState.selectedTab == tab,
-                        shortcutNumber: index + 1,
-                        isGated: isGated
+                        shortcutNumber: index + 1
                     ) {
                         withAnimation(.easeInOut(duration: TTAnimation.durationSlow)) {
                             if tab == .devtools {
@@ -82,7 +77,6 @@ struct TabItemView: View {
     let isSelected: Bool
     var shortcutNumber: Int = 0
     /// True when this tab needs the debug server and the server is currently stopped.
-    var isGated: Bool = false
     let action: () -> Void
 
     private var shortcutKey: KeyEquivalent {
@@ -91,7 +85,6 @@ struct TabItemView: View {
     }
 
     private var labelColor: Color {
-        if isGated { return .ttTextMuted }
         return isSelected ? .ttPrimary : .ttTextSecondary
     }
 
@@ -121,21 +114,19 @@ struct TabItemView: View {
             .padding(.horizontal, TTSpacing.lg)
             .padding(.vertical, TTSpacing.xs)
             .contentShape(Rectangle())
-            .opacity(isGated ? 0.55 : 1)
             // Selected state via text/icon color only — no underline
         }
         .buttonStyle(.plain)
         .keyboardShortcut(shortcutKey, modifiers: .command)
-        .disabled(isGated)
-        .help(isGated ? "Start Server to use \(tab.rawValue)" : tab.rawValue)
-        .accessibilityLabel(isGated ? "\(tab.rawValue), requires server" : tab.rawValue)
-        .accessibilityHint(isGated ? "Unavailable while the server is stopped" : "Open \(tab.rawValue)")
+        .help(tab.rawValue)
+        .accessibilityLabel(tab.rawValue)
+        .accessibilityHint("Open \(tab.rawValue)")
     }
 }
 
 #Preview {
     TabBarView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .preferredColorScheme(.dark)
 }

@@ -139,13 +139,28 @@ struct TTStatusPill: View {
     /// When true, use solid accent fill + on-accent text (for filled chips).
     var solid: Bool = false
     var showsDot: Bool = false
+    /// SF Symbol before the text (D1 connection chip); ignored when `showsDot` or `showsSpinner`.
+    var icon: String? = nil
+    /// Mini progress spinner before the text (D1 Reconnecting).
+    var showsSpinner: Bool = false
+    /// Overrides the leading glyph tint (D1 Reconnecting uses `ttTextTertiary`).
+    var glyphTint: Color? = nil
 
     var body: some View {
         HStack(spacing: TTSpacing.tight) {
             if showsDot {
                 Circle()
-                    .fill(solid ? Color.ttTextOnAccent : kind.border)
+                    .fill(glyphTint ?? (solid ? Color.ttTextOnAccent : kind.border))
                     .frame(width: TTSpacing.xs, height: TTSpacing.xs)
+            } else if showsSpinner {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(glyphTint ?? kind.foreground)
+            } else if let icon {
+                Image(systemName: icon)
+                    .font(.ttIcon(TTIcon.sm))
+                    .fontWeight(.semibold)
+                    .foregroundColor(glyphTint ?? (solid ? .ttTextOnAccent : kind.border))
             }
             Text(text)
                 .font(TTFont.badge)
@@ -202,7 +217,7 @@ struct TTSemanticChip: View {
 
 // MARK: - Connection Channel Chip (Phase 9)
 
-/// Bonjour / Relay / Relay Remote indicator — same capsule/padding/font language as
+/// USB / Simulator / LAN / Relay / Relay Remote indicator — same capsule/padding/font language as
 /// `TTSemanticChip` for visual consistency, but takes its own color triad instead of
 /// `TTBannerKind` since connection channel is a CATEGORY axis (which path), not a SEVERITY
 /// axis (is something wrong) — forcing it through `.info`/`.warning`/etc would be semantically
@@ -217,8 +232,12 @@ struct ChannelChip: View {
 
     private var colors: (background: Color, foreground: Color, border: Color) {
         switch channel {
-        case .bonjour:
-            return (.ttChannelBonjourBackground, .ttChannelBonjourForeground, .ttChannelBonjourBorder)
+        case .usb:
+            return (.ttChannelUsbBackground, .ttChannelUsbForeground, .ttChannelUsbBorder)
+        case .simulator:
+            return (.ttChannelSimulatorBackground, .ttChannelSimulatorForeground, .ttChannelSimulatorBorder)
+        case .lan:
+            return (.ttChannelLanBackground, .ttChannelLanForeground, .ttChannelLanBorder)
         case .relay(let isRemoteView):
             return isRemoteView
                 ? (.ttChannelRelayRemoteBackground, .ttChannelRelayRemoteForeground, .ttChannelRelayRemoteBorder)

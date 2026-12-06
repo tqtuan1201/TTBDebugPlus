@@ -28,7 +28,7 @@ View logs, inspect network requests, export to Postman, analyze API performance,
 | **Native macOS** (this repo) | [tqtuan1201/TTBDebugPlus](https://github.com/tqtuan1201/TTBDebugPlus) | SwiftUI + AppKit | macOS 14.0+ | Full feature set, DMG install, deepest macOS integration |
 | **KMP Desktop** | [tttrung430/ttbdebugplus](https://github.com/tttrung430/ttbdebugplus) | Compose Multiplatform (Kotlin) | macOS 11.0+, Windows 10+, Linux | Cross-platform teams on Windows / Linux / older macOS |
 
-Both editions speak the same **Bonjour + WebSocket** protocol and use the same **TTBaseUIKit `DebugBridge`** iOS SDK — pick the desktop host that matches your machine; iOS integration steps are identical.
+> ⚠️ **DebugKit 2.0 / TTBaseUIKit 3.0 use a new wire protocol ([Wire v1](Protocol/PROTOCOL.md))** and do not talk to the 2.x protocol. Until the KMP edition adopts Wire v1, use it only with apps on TTBaseUIKit 2.x.
 
 ### KMP Desktop Edition (Windows / Linux / macOS)
 
@@ -45,15 +45,19 @@ Cross-platform rewrite in **Compose Multiplatform (Kotlin)** with feature parity
 
 ## How It Works
 
-DebugKit uses **Bonjour (mDNS)** for zero-configuration discovery and **WebSocket** for real-time, bidirectional communication between your iOS app and the desktop companion. Both devices must be on the same Wi-Fi network — auto-connects in < 2 seconds.
+The **iOS app listens, the Mac connects** — there is no server to start on the Mac. DebugKit finds the device on four paths and picks the best one (USB → Simulator → Wi-Fi → Relay):
 
 ```
-┌──────────────┐     Bonjour Discovery     ┌──────────────────────────┐
-│   iOS App    │ ◄──────────────────────► │  DebugKit                │
-│  (iPhone /   │     WebSocket Stream      │  Native macOS (SwiftUI)  │
-│  Simulator)  │ ──────────────────────► │  or KMP (Win/Linux/macOS)│
-└──────────────┘   Logs / API / Device     └──────────────────────────┘
+┌──────────────┐  USB (usbmuxd) · Simulator (loopback)   ┌──────────────────────┐
+│   iOS App    │ ◄───────────────────────────────────── │  DebugKit (macOS)    │
+│ TTDebugBridge│  Wi-Fi (Bonjour _ttbdebug._tcp, paired) │  dials the device,   │
+│  listens     │  Relay (WebSocket, paired)              │  stores to LogStore  │
+└──────────────┘  Wire v1 · HMAC-SHA256 every frame      └──────────────────────┘
 ```
+
+- **USB and Simulator** work with no setup: open DebugKit, run the app.
+- **Wi-Fi and Relay** need one QR pairing. iOS asks for Local Network access only after that.
+- Records are kept in a ring buffer on the device and resent after a drop, so nothing is lost on reconnect. Protocol: [Protocol/PROTOCOL.md](Protocol/PROTOCOL.md). Connection quick reference: [CONNECTION_GUIDE.md](CONNECTION_GUIDE.md) · [Tiếng Việt](HUONG_DAN_KET_NOI.md).
 
 ---
 
@@ -93,7 +97,7 @@ DebugKit uses **Bonjour (mDNS)** for zero-configuration discovery and **WebSocke
 ### 🔄 Export & Share v2
 - **Postman Collection v2.1** — one-click import
 - **cURL** for Terminal replay
-- **Session files** (`.ttbdebug`) — share debug sessions between team members
+- **HAR export** and **session files** (`.ttbsession`) read from the local LogStore — share debug sessions between team members
 - Context menu: copy URL, headers, body, JSON payload
 
 ### 🛠 Dev Tools — JSON Editor
@@ -141,70 +145,34 @@ Use the **KMP Desktop Edition** instead:
      TTBDebugPlus/source/TTBDebugPlus/Views/Guide/IntegrationGuideView.swift's `steps` array
      (same content, shown inside the macOS app too). Keep both in sync when editing either one. -->
 
-The iOS SDK is included in the **TTBaseUIKit** package via the `DebugBridge` module. Connect your iOS app to DebugKit in minutes.
+The iOS SDK is the `DebugBridge` part of **TTBaseUIKit 3.0** (iOS 15+). Wrap every call in `#if DEBUG`.
 
-### Step 1 — Add TTBaseUIKit via SPM
+### Step 1 — Add TTBaseUIKit 3.0
 
-**Package.swift:**
+**Swift Package Manager:**
 
 ```swift
 dependencies: [
-    .package(
-        url: "https://github.com/tqtuan1201/TTBaseUIKit.git",
-        from: "2.3.0"
-    )
+    .package(url: "https://github.com/tqtuan1201/TTBaseUIKit.git", from: "3.0.0")
 ]
 ```
 
-**Or via Xcode:**
+**CocoaPods:** `pod 'TTBaseUIKit', '~> 3.0'`
 
-`File → Add Package Dependencies...` → URL: `https://github.com/tqtuan1201/TTBaseUIKit.git`
+### Step 2 — Start the bridge
 
-### Step 2 — Configure Info.plist (Required)
-
-iOS 14+ requires local network access declarations. Missing this causes **"NoAuth -65555"** error.
-
-```xml
-<!-- Add to your iOS app's Info.plist -->
-
-<!-- Required: Describe why local network access is needed -->
-<key>NSLocalNetworkUsageDescription</key>
-<string>Required for connecting to DebugKit on macOS to stream debug logs.</string>
-
-<!-- Required: Declare Bonjour service type -->
-<key>NSBonjourServices</key>
-<array>
-    <string>_ttbdebug._tcp</string>
-</array>
-
-<!-- Only needed if you use the built-in QR pairing scanner (TTBaseDebugKit → SCAN QR CODE or Debug Bridge → Scan QR) -->
-<key>NSCameraUsageDescription</key>
-<string>Used to scan the DebugKit pairing QR code.</string>
-```
-
-### Step 3 — Start the Debug Bridge
-
-Initialize in your `AppDelegate` or `SceneDelegate`. Always wrap in `#if DEBUG` to exclude from production builds.
+USB and Simulator need **no Info.plist key** and show no permission prompt.
 
 **UIKit:**
 
 ```swift
 import TTBaseUIKit
 
-// AppDelegate.swift
-func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-) -> Bool {
-
+func application(_ application: UIApplication,
+                 didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     #if DEBUG
-    // Start bridge — auto-discovers macOS app via Bonjour
-    TTDebugBridge.shared.start()
-
-    // (Optional) Auto-intercept console logs
-    LogInterceptor.shared.install()
+    TTDebugBridge.start()
     #endif
-
     return true
 }
 ```
@@ -218,111 +186,94 @@ import TTBaseUIKit
 struct MyApp: App {
     init() {
         #if DEBUG
-        TTDebugBridge.shared.start()
-        LogInterceptor.shared.install()
+        TTDebugBridge.start()
         #endif
     }
+    var body: some Scene { WindowGroup { ContentView() } }
+}
+```
 
-    var body: some Scene {
-        WindowGroup { ContentView() }
+`start()` is idempotent and thread-safe. `stop()` closes every session; `restart()` starts again with the last config.
+
+### Step 3 — Send console and API logs
+
+```swift
+// Console — TTBPrint() replaces print(): prints to Xcode and sends to DebugKit
+TTBPrint("User logged in", level: .info, subsystem: "Auth")
+
+// Or directly
+TTDebugBridge.log("Profile loaded", level: .debug, subsystem: "Network", category: "Profile")
+
+// API — call from your network layer (URLSession is not captured automatically)
+let started = Date()
+let (data, response) = try await URLSession.shared.data(for: request)
+#if DEBUG
+let http = response as? HTTPURLResponse
+TTDebugBridge.logAPI(.init(
+    date: started,
+    method: request.httpMethod ?? "GET",
+    url: request.url?.absoluteString ?? "",
+    requestHeaders: request.allHTTPHeaderFields ?? [:],
+    requestBody: request.httpBody,
+    status: http?.statusCode,
+    responseHeaders: http?.allHeaderFields as? [String: String],
+    responseBody: data,
+    duration: Date().timeIntervalSince(started)
+))
+#endif
+```
+
+Levels: `.debug`, `.info`, `.notice`, `.warning`, `.error`, `.fault`. Bodies over `Config.maxInlineBody` (256 KB) are cut and marked truncated. Failed requests: pass `error: error.localizedDescription`.
+
+### Step 4 — Wi-Fi (optional): Info.plist + QR pairing
+
+Add these keys only if you want Wi-Fi. iOS asks for Local Network access after the first QR pairing, never before.
+
+```xml
+<key>NSLocalNetworkUsageDescription</key>
+<string>Required for connecting to DebugKit on macOS to stream debug logs.</string>
+<key>NSBonjourServices</key>
+<array>
+    <string>_ttbdebug._tcp</string>
+</array>
+<!-- Only if you use the built-in QR scanner -->
+<key>NSCameraUsageDescription</key>
+<string>Used to scan the DebugKit pairing QR code.</string>
+```
+
+Pair once: on the Mac choose **Pair with QR…** (device menu or Connection Health). On the iPhone open the status screen — `DebugBridgeViewController()` (UIKit) or `DebugBridgeStatusView()` (SwiftUI) — and tap **Scan**, or call `try TTDebugBridge.pair(fromQR: code)` from your own scanner. Codes expire after 5 minutes. `TTDebugBridge.pairedMacs` lists paired Macs; `TTDebugBridge.unpair(macId:)` forgets one.
+
+### Step 5 — Relay (optional): any network
+
+Set the relay on the Mac (Settings → Relay) and pair with QR — the code carries the relay URL. Or set it in code:
+
+```swift
+TTDebugBridge.start(.init(relay: URL(string: "wss://relay.example.com")))
+TTDebugBridge.start(.init(lan: false))   // USB + Simulator only, never asks for Local Network
+```
+
+Every frame is signed with HMAC-SHA256 from the pairing secret; the relay only forwards bytes and cannot read or forge a session.
+
+### Step 6 — Run & verify
+
+1. Open **DebugKit** on the Mac.
+2. Run the app on a USB-connected iPhone or a Simulator. It appears in the sidebar with a **USB** / **SIM** / **LAN** / **Relay** badge and a green dot.
+
+Watch the state in the app if you need to:
+
+```swift
+Task {
+    for await state in TTDebugBridge.states {
+        print("[Debug] bridge:", state)   // .idle · .listening(port:) · .live(peer) · .suspended · .failed
     }
 }
 ```
 
-### Step 4 — Send API Logs
-
-In your network layer, call `sendAPILog` to forward request/response data. Data appears in the Network tab with JSON viewer, waterfall timing, and export options.
-
-```swift
-#if DEBUG
-TTDebugBridge.shared.sendAPILog(
-    method: request.httpMethod ?? "GET",
-    url: request.url?.absoluteString ?? "",
-    statusCode: (response as? HTTPURLResponse)?.statusCode ?? 0,
-    requestHeaders: request.allHTTPHeaderFields ?? [:],
-    requestBody: String(data: request.httpBody ?? Data(), encoding: .utf8) ?? "",
-    responseHeaders: (response as? HTTPURLResponse)?.allHeaderFields as? [String: String] ?? [:],
-    responseBody: String(data: responseData, encoding: .utf8) ?? "",
-    durationMs: elapsedTime * 1000,
-    sizeBytes: responseData.count
-)
-#endif
-```
-
-### Step 5 — Send Console Logs
-
-Three methods available — choose one:
-
-```swift
-// ── Method 1: TTBPrint() — replaces print() ──
-TTBPrint("User logged in", level: "info", subsystem: "Auth")
-TTBPrint("API error", level: "error", subsystem: "Network")
-
-// ── Method 2: sendConsoleLog() — manual ──
-#if DEBUG
-TTDebugBridge.shared.sendConsoleLog(
-    level: "debug",       // debug | info | warning | error
-    subsystem: "Network", // module name
-    message: "User profile loaded successfully",
-    sourceFile: #file,
-    sourceLine: #line
-)
-#endif
-
-// ── Method 3: LogInterceptor — hook existing calls ──
-#if DEBUG
-LogInterceptor.shared.interceptConsoleLog(
-    message: "Something happened",
-    level: "warning",
-    subsystem: "Analytics"
-)
-#endif
-```
-
-### Step 6 — Run & Verify
-
-1. Ensure Mac and iPhone/Simulator are on the **same Wi-Fi network**
-2. Open **DebugKit** on Mac
-3. Build & Run your iOS app
-
-**Expected console output:**
-
-```
-// ✅ iOS Xcode Console:
-[TTDebugBridge] 🔍 Started browsing for debug services...
-[TTDebugBridge] 📡 Found service: xxx._ttbdebug._tcp.local.
-[TTDebugBridge] ✅ Connected to macOS app!
-
-// ✅ DebugKit macOS:
-[TTBDebug] 🚀 Connection manager started
-[TTBDebug] ✅ Bonjour advertiser ready on port 50689
-// Sidebar: iPhone appears with name + version
-```
-
-**Optional — Monitor connection state:**
-
-```swift
-TTDebugBridge.shared.onStateChange = { state in
-    print("[Debug] Bridge state: \(state.rawValue)")
-    // States: idle → browsing → connecting → connected
-}
-```
-
-**Optional — Advanced configuration:**
-
-```swift
-var config = TTDebugBridge.Config()
-config.heartbeatInterval = 5.0    // seconds (default)
-config.maxBufferedMessages = 200   // buffer when offline
-config.reconnectMaxDelay = 30.0    // max reconnect delay
-TTDebugBridge.shared.config = config
-```
+**Config** (all optional): `TTDebugBridge.Config(lan: true, relay: nil, maxInlineBody: 256 * 1024, ringBufferBytes: 10 * 1024 * 1024, portRange: 47810...47825, deviceName: nil)`.
 
 ---
 
 ## Complete Working Example
-
-Copy this minimal full setup into your AppDelegate:
 
 ```swift
 import UIKit
@@ -330,75 +281,42 @@ import TTBaseUIKit
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
-
-    func application(
-        _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-    ) -> Bool {
-
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         #if DEBUG
-        // 1. Start bridge — auto-discover macOS DebugKit
-        TTDebugBridge.shared.start()
-
-        // 2. Install log interceptor — auto-forward console logs
-        LogInterceptor.shared.install()
-
-        // 3. (Optional) Monitor connection state
-        TTDebugBridge.shared.onStateChange = { state in
-            print("[Debug] Bridge: \(state.rawValue)")
-        }
+        TTDebugBridge.start()
+        TTBPrint("App launched", level: .info, subsystem: "App")
         #endif
-
         return true
     }
 }
 
-// In your network layer — forward API logs:
+// Network layer:
 // #if DEBUG
-// TTDebugBridge.shared.sendAPILog(
-//     method: "GET", url: "...",
-//     statusCode: 200, durationMs: 123
-// )
+// TTDebugBridge.logAPI(.init(method: "GET", url: url.absoluteString, status: 200, responseBody: data, duration: 0.123))
 // #endif
-
-// Replace print() with TTBPrint():
-// TTBPrint("Hello", level: "info", subsystem: "App")
 ```
 
 ---
 
 ## Troubleshooting
 
-### 🛡️ NoAuth (-65555) — Missing Local Network Permission
+### 📱 USB / Simulator device not appearing
+- Check `TTDebugBridge.start()` runs in the DEBUG build; `TTDebugBridge.state` should be `.listening(port:)`.
+- `.failed(.noFreePort)`: every port in `47810...47825` is taken — pass another `portRange`.
+- For USB, unlock the iPhone and trust this Mac once.
 
-**Cause:** `NSLocalNetworkUsageDescription` and/or `NSBonjourServices` missing from Info.plist.
+### 📶 Wi-Fi device shows "Needs pairing"
+The device was never paired, or the pairing was removed. Mac → **Pair with QR…**, scan from the status screen.
 
-**Fix:** Add both keys as shown in [Step 2](#step-2--configure-infoplist-required).
+### 🛡️ Wi-Fi never connects after pairing
+- `NSLocalNetworkUsageDescription` / `NSBonjourServices` missing ([Step 4](#step-4--wi-fi-optional-infoplist--qr-pairing)), or Local Network access was denied: iPhone Settings → Privacy & Security → Local Network → enable the app. USB still works meanwhile.
 
-### 📶 posixError(57) — Socket Connection Failed
+### 🌙 App went to the background
+The bridge sends `bye{suspended}` and closes the listener; the Mac shows the device as suspended and reconnects when the app returns. Records made meanwhile are resent from the ring buffer.
 
-**Cause:** Devices not on the same network, or firewall blocking.
-
-**Fix:** Verify both devices share the same Wi-Fi. Check macOS firewall settings.
-
-### 📱 iOS App Not Appearing on macOS Sidebar
-
-- Verify `_ttbdebug._tcp` is in `NSBonjourServices`
-- Confirm `TTDebugBridge.shared.start()` is called
-- Restart both apps
-
-### 🔄 Frequent Connection Drops
-
-- Check Wi-Fi stability
-- Increase `config.heartbeatInterval` and `config.reconnectMaxDelay`
-
-### 🌙 App Went to Background — Bridge Paused
-
-iOS suspends network activity in background. Bridge auto-reconnects when app returns to foreground.
-
-### 🔒 Ensuring It Doesn't Leak Into Release Builds
-
-Always wrap bridge code in `#if DEBUG ... #endif`. The compiler strips it entirely from release builds.
+### 🔒 Keep it out of Release builds
+Wrap every bridge call in `#if DEBUG ... #endif`.
 
 ---
 

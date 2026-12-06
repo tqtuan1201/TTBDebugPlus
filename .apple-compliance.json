@@ -1,0 +1,97 @@
+{
+  "$comment": "Profile for the Apple Compliance Gate. TTBDebugPlus is an internal team tool distributed as a notarized DMG (Developer ID), not on the Mac App Store. Decided by the user 2026-12-02.",
+  "schema": 1,
+  "app_name": "TTBDebugPlus",
+  "platforms": [
+    "macos"
+  ],
+  "distribution": [
+    "developer-id"
+  ],
+  "storefronts": [],
+  "capabilities": {
+    "iap": false,
+    "subscriptions": false,
+    "tracking_ads": false,
+    "kids_category": false,
+    "health_medical": false,
+    "regulated_domain": false,
+    "ugc": false,
+    "extensions": false
+  },
+  "answers": {},
+  "decisions": [
+    {
+      "fingerprint": "c7cc99d57bde",
+      "rule": "pm-missing",
+      "decision": "not-applicable",
+      "reason": "Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02).",
+      "by": "user",
+      "date": "2026-12-02"
+    },
+    {
+      "fingerprint": "804b1ef458c8",
+      "rule": "pm-reason-missing",
+      "decision": "not-applicable",
+      "reason": "Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02).",
+      "by": "user",
+      "date": "2026-12-02"
+    },
+    {
+      "fingerprint": "512a67a03a03",
+      "rule": "ui-trademark-text",
+      "decision": "not-applicable",
+      "reason": "Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02).",
+      "by": "user",
+      "date": "2026-12-02"
+    },
+    {
+      "fingerprint": "7a4c6079fb3d",
+      "rule": "placeholder",
+      "decision": "not-applicable",
+      "reason": "Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02).",
+      "by": "user",
+      "date": "2026-12-02"
+    },
+    {
+      "fingerprint": "c98b54deba0c",
+      "rule": "export-compliance",
+      "decision": "not-applicable",
+      "reason": "Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02).",
+      "by": "user",
+      "date": "2026-12-02"
+    },
+    {
+      "fingerprint": "b13268c98837",
+      "rule": "5.1.1(ii)",
+      "decision": "not-applicable",
+      "reason": "False positive: TTBDebugPlus/Info.plist:34 already declares NSBonjourServices = [_ttbdebug._tcp] (plus NSLocalNetworkUsageDescription at :26); the scanner only counts string-valued keys, so an array key reads as missing. LanBrowser (C3) browses exactly that type. Also internal Developer ID DMG, never sent to App Review (user decision 2026-12-02).",
+      "by": "agent",
+      "date": "2026-12-02"
+    },
+    {
+      "fingerprint": "0941eed923fb",
+      "rule": "ui-trademark-text",
+      "decision": "not-applicable",
+      "reason": "Same finding as 512a67a03a03 (user decision 2026-12-02: internal team tool, notarized Developer ID DMG, never sent to App Review). Fingerprint moved in D2 because the rewritten device menu no longer says 'Xcode', so the set of marks changed from 5 to 4.",
+      "by": "agent",
+      "date": "2026-12-03"
+    },
+    {
+      "fingerprint": "105bee0776da",
+      "rule": "pm-reason-missing",
+      "decision": "not-applicable",
+      "reason": "Same finding as 804b1ef458c8. Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02). Fingerprint moved in D3 because the autoStartServer UserDefaults reads (TTBDebugPlusApp, SessionManager) were deleted; the remaining locations are older code.",
+      "by": "agent",
+      "date": "2026-12-03"
+    },
+    {
+      "fingerprint": "90c8eec31b2e",
+      "rule": "ui-trademark-text",
+      "decision": "not-applicable",
+      "reason": "Same finding as 512a67a03a03 / 0941eed923fb. Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02). Fingerprint moved in D3 because the Settings, guide and welcome texts were rewritten for the new connection model.",
+      "by": "agent",
+      "date": "2026-12-03"
+    }
+  ]
+}

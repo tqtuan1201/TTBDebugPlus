@@ -10,6 +10,7 @@ import SwiftUI
 
 // MARK: - Console ViewModel
 @Observable
+@MainActor
 final class ConsoleViewModel {
     
     // MARK: - State
@@ -98,11 +99,11 @@ final class ConsoleViewModel {
         return result
     }
     
-    // MARK: - Sync from ConnectionManager (incremental)
-    func syncFromConnectionManager(_ connectionManager: ConnectionManager) {
+    // MARK: - Sync from DeviceDataStore (incremental)
+    func syncFromDeviceDataStore(_ dataStore: DeviceDataStore) {
         guard isLiveStreaming else { return }
 
-        let scopeKey = connectionManager.selectedDeviceId ?? "__all__"
+        let scopeKey = dataStore.selectedDeviceId ?? "__all__"
         if syncScopeKey != scopeKey {
             syncScopeKey = scopeKey
             entries.removeAll()
@@ -110,14 +111,14 @@ final class ConsoleViewModel {
             syncedLogIds.removeAll()
         }
 
-        if let device = connectionManager.selectedDevice {
+        if let device = dataStore.selectedDevice {
             appendNewLogs(device.consoleLogs)
         } else {
-            appendNewLogs(connectionManager.connectedDevices.flatMap { $0.consoleLogs })
+            appendNewLogs(dataStore.connectedDevices.flatMap { $0.consoleLogs })
         }
     }
 
-    private func appendNewLogs(_ logs: [ConsoleLogPayload]) {
+    private func appendNewLogs(_ logs: [ConsoleLine]) {
         let newEntries = logs.compactMap { payload -> ConsoleLogEntry? in
             guard !syncedLogIds.contains(payload.id) else { return nil }
             syncedLogIds.insert(payload.id)
@@ -159,10 +160,10 @@ final class ConsoleViewModel {
         syncScopeKey = nil
     }
 
-    func toggleLiveStreaming(_ connectionManager: ConnectionManager) {
+    func toggleLiveStreaming(_ dataStore: DeviceDataStore) {
         isLiveStreaming.toggle()
         if isLiveStreaming {
-            syncFromConnectionManager(connectionManager)
+            syncFromDeviceDataStore(dataStore)
         }
     }
 }
@@ -193,7 +194,7 @@ enum LogFilter: String, CaseIterable {
     case info = "Info"
     case debug = "Debug"
     
-    var count: ((ConsoleViewModel) -> Int)? {
+    @MainActor var count: (@MainActor (ConsoleViewModel) -> Int)? {
         switch self {
         case .all: return { $0.totalCount }
         case .errors: return { $0.errorCount }

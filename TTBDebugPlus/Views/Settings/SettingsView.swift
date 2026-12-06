@@ -10,7 +10,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @Environment(DesignSystemConfig.self) private var designConfig
     @AppStorage("appAppearance") private var appearance: String = "system"
     @AppStorage("maxLogEntries") private var maxLogEntries: Int = 10000
@@ -18,13 +18,10 @@ struct SettingsView: View {
     @AppStorage("maskAuthHeaders") private var maskAuthHeaders: Bool = true
     @AppStorage("showTimestamps") private var showTimestamps: Bool = true
     @AppStorage("jsonIndentation") private var jsonIndentation: Int = 2
-    @AppStorage("autoStartServer") private var autoStartServer: Bool = false
-    // Relay Server no longer has its own enable toggle (Phase 4) — it starts/stops with the
-    // main Server above. Only its port remains a separate setting.
-    @AppStorage("relayServerPort") private var relayServerPort: Int = 51820
-    @AppStorage("relayClientEnabled") private var relayClientEnabled: Bool = false
-    @AppStorage("relayClientHost") private var relayClientHost: String = ""
-    @AppStorage("relayClientPort") private var relayClientPort: Int = 51820
+    // D3: relay settings live in Application Support/TTBDebugPlus/connection.json
+    // (`ConnectionSettings`), edited through `DeviceDataStore`.
+    @State private var relayURLDraft: String = ""
+    @State private var relayHostPortDraft: Int = Int(RelayHub.defaultPort)
 
     // Draft layout metrics — applied only when the user taps Apply.
     @State private var draftFontScale: Double = 1.0
@@ -385,59 +382,56 @@ struct SettingsView: View {
         )
     }
 
-    // MARK: - Connection (read-only runtime facts — no dead steppers)
+    // MARK: - Connection (read-only runtime facts — no dead controls)
     private var connectionSettings: some View {
         Form {
-            Section("Startup") {
-                Toggle("Start server automatically when DebugKit opens", isOn: $autoStartServer)
-                Text("Off by default (tools-first). Dev Tools work without the server; turn this on if you want the debug bridge ready as soon as the app launches.")
-                    .font(.caption)
-                    .foregroundColor(.ttTextSecondary)
-            }
-
-            Section("Bonjour Service") {
-                LabeledContent("Service Type") {
-                    Text("_ttbdebug._tcp")
+            Section("Paths") {
+                LabeledContent("USB") {
+                    Text("Automatic — plug in a device")
+                        .foregroundColor(.ttTextSecondary)
+                }
+                LabeledContent("Simulator") {
+                    Text("Automatic — run the app in Simulator")
+                        .foregroundColor(.ttTextSecondary)
+                }
+                LabeledContent("Wi-Fi (LAN)") {
+                    Text("Paired devices, found by Bonjour _ttbdebug._tcp")
+                        .foregroundColor(.ttTextSecondary)
+                }
+                LabeledContent("Relay") {
+                    Text(dataStore.relayURLString.isEmpty ? "Off — set a Relay URL" : dataStore.relayURLString)
                         .font(.body.monospaced())
                         .foregroundColor(.ttTextSecondary)
                 }
-
-                LabeledContent("Status") {
-                    Text(connectionStatusLabel)
-                        .foregroundColor(connectionStatusColor)
-                }
-
-                if connectionManager.serverPorts.isEmpty {
-                    Text("Ports are assigned by the system when the server starts (dynamic bind).")
-                        .font(.caption)
-                        .foregroundColor(.ttTextSecondary)
-                } else {
-                    ForEach(connectionManager.serverPorts.sorted(by: { $0.key < $1.key }), id: \.key) { name, port in
-                        LabeledContent(name) {
-                            Text(":\(port)")
-                                .font(.body.monospaced())
-                                .foregroundColor(.ttTextSecondary)
-                        }
-                    }
-                }
-            }
-
-            Section("Heartbeat Policy") {
-                LabeledContent("UI online window") {
-                    Text("15s")
-                        .foregroundColor(.ttTextSecondary)
-                }
-                LabeledContent("Hard disconnect") {
-                    Text("20s without heartbeat")
-                        .foregroundColor(.ttTextSecondary)
-                }
-                Text("iOS SDK sends heartbeats; macOS cancels the socket after the hard timeout and waits for reconnect.")
+                Text("DebugKit looks on every path from launch, with no Start button. When a device is reachable on several, it uses USB, then Simulator, then Wi-Fi, then Relay.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
             }
 
-            Section("Tips") {
-                Text("Start the server from the sidebar or menu bar, keep Mac and iOS on the same Wi‑Fi (or use simulator), and allow Local Network when prompted.")
+            Section("Status") {
+                LabeledContent("Devices online") {
+                    Text("\(dataStore.onlineDevices.count)")
+                        .foregroundColor(dataStore.onlineDevices.isEmpty ? .ttTextMuted : .ttSuccess)
+                }
+                if let warning = dataStore.storeWarning {
+                    Text(warning).font(.caption).foregroundColor(.ttWarning)
+                }
+            }
+
+            Section("Liveness") {
+                LabeledContent("Heartbeat") {
+                    Text("every 1 s").foregroundColor(.ttTextSecondary)
+                }
+                LabeledContent("Reconnect window") {
+                    Text("30 s, then Disconnected").foregroundColor(.ttTextSecondary)
+                }
+                Text("The app sends a heartbeat each second. A device in the background or with a busy main thread stays connected and is marked, not dropped; a lost link is retried on the other paths first.")
+                    .font(.caption)
+                    .foregroundColor(.ttTextSecondary)
+            }
+
+            Section("Wi-Fi pairing") {
+                Text("A device on Wi-Fi must be paired once: open Connection Health → Pair with QR, then scan the code from the in-app LogView on the iPhone. The pairing secret is never sent over the network.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
             }
@@ -446,138 +440,82 @@ struct SettingsView: View {
         .padding()
     }
 
-    private var connectionStatusLabel: String {
-        if connectionManager.isServerRunning { return "Advertising" }
-        if connectionManager.isLifecycleActive { return "Starting / recovering" }
-        return "Stopped"
-    }
+    // MARK: - Relay (D3, TECH_DESIGN §2.5)
 
-    private var connectionStatusColor: Color {
-        if connectionManager.isServerRunning { return .ttSuccess }
-        if connectionManager.isLifecycleActive { return .ttWarning }
-        return .ttTextMuted
-    }
-
-    // MARK: - Relay (Phase 3, simplified Phase 4)
-
-    /// Relay Server is folded into the main Server On/Off (`ConnectionManager.startServer`) —
-    /// no separate enable toggle. This one Mac is automatically both the relay AND its own
-    /// viewer, with no loopback and no second machine needed. See
-    /// plans/2026-07-13-connection-reliability/phase-04-single-app-relay-and-fanout-proposal.md.
     private var relaySettings: some View {
         Form {
-            Section("Relay Server") {
-                Text("Starts automatically with the main Server. Other Macs join via \"Connect to a Relay Server\" below, using this Mac's address — no separate Mac or app needed just to relay.")
+            Section("Relay URL") {
+                TextField("ws://relay.example.com:51820", text: $relayURLDraft)
+                    .font(.body.monospaced())
+                    .onSubmit { dataStore.relayURLString = relayURLDraft }
+                HStack {
+                    Button("Save") { dataStore.relayURLString = relayURLDraft }
+                        .disabled(!relayURLDraftIsValid || relayURLDraft == dataStore.relayURLString)
+                    Button("Clear") {
+                        relayURLDraft = ""
+                        dataStore.relayURLString = ""
+                    }
+                    .disabled(dataStore.relayURLString.isEmpty)
+                }
+                if !relayURLDraftIsValid {
+                    Text("Use a ws:// or wss:// URL.").font(.caption).foregroundColor(.ttError)
+                }
+                Text("This Mac dials paired devices through this relay when they are not on USB, Simulator or the same Wi-Fi. A QR made for pairing carries it to the device. The relay only forwards bytes: it cannot read or forge a session.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
-
-                Stepper("Port: \(relayServerPort)", value: $relayServerPort, in: 1024...65535)
-                    .onChange(of: relayServerPort) { _, newValue in
-                        connectionManager.setRelayServerPort(UInt16(clamping: newValue))
-                    }
-
-                if connectionManager.isLifecycleActive {
-                    LabeledContent("Status") {
-                        Text(connectionManager.relayServer.status.isRunning ? "Listening" : "Starting…")
-                            .foregroundColor(connectionManager.relayServer.status.isRunning ? .ttSuccess : .ttWarning)
-                    }
-                    LabeledContent("Producers (iOS devices)") {
-                        Text("\(connectionManager.relayServer.status.producerCount)")
-                    }
-                    LabeledContent("Remote viewers (other Macs)") {
-                        Text("\(connectionManager.relayServer.status.viewerCount)")
-                    }
-                    if let error = connectionManager.relayServer.status.lastError {
-                        Text(error).font(.caption).foregroundColor(.ttError)
-                    }
-
-                    relayPairingQRSection
-                } else {
-                    LabeledContent("Status") {
-                        Text("Off — start the Server to enable relay")
-                            .foregroundColor(.ttTextMuted)
-                    }
-                }
             }
 
-            Section("Relay Client") {
-                Toggle("Connect to a Relay Server", isOn: Binding(
-                    get: { relayClientEnabled },
-                    set: { newValue in
-                        relayClientEnabled = newValue
-                        if newValue {
-                            connectionManager.setRelayClientEnabled(true, host: relayClientHost, port: UInt16(clamping: relayClientPort))
-                        } else {
-                            connectionManager.setRelayClientEnabled(false, host: relayClientHost, port: UInt16(clamping: relayClientPort))
+            Section("Host the relay on this Mac") {
+                Toggle("Run relay on this Mac", isOn: Binding(
+                    get: { dataStore.hostingRelay },
+                    set: { dataStore.setHostingRelay($0, port: relayHostPortDraft) }
+                ))
+                Stepper("Port: \(relayHostPortDraft)", value: $relayHostPortDraft, in: 1024...65535)
+                    .disabled(dataStore.hostingRelay)
+
+                if dataStore.hostingRelay {
+                    LabeledContent("Status") {
+                        Text(dataStore.relayHostStatus?.port != nil ? "Listening" : "Starting…")
+                            .foregroundColor(dataStore.relayHostStatus?.port != nil ? .ttSuccess : .ttWarning)
+                    }
+                    if let status = dataStore.relayHostStatus {
+                        LabeledContent("Connected pairs") { Text("\(status.pairs)") }
+                        LabeledContent("Waiting (devices / Macs)") {
+                            Text("\(status.waitingDevices) / \(status.waitingMacs)")
                         }
                     }
-                ))
-                TextField("Relay host or IP", text: $relayClientHost)
-                    .disabled(relayClientEnabled)
-                    .onSubmit { restartRelayClientIfEnabled() }
-                Stepper("Port: \(relayClientPort)", value: $relayClientPort, in: 1024...65535)
-                    .disabled(relayClientEnabled)
-                    .onChange(of: relayClientPort) { _, _ in restartRelayClientIfEnabled() }
-
-                if relayClientEnabled {
-                    LabeledContent("Status") {
-                        Text(connectionManager.relayClient.status.isConnected ? "Connected" : "Connecting…")
-                            .foregroundColor(connectionManager.relayClient.status.isConnected ? .ttSuccess : .ttWarning)
-                    }
-                    if let error = connectionManager.relayClient.status.lastError {
-                        Text(error).font(.caption).foregroundColor(.ttError)
+                    HStack {
+                        Text(dataStore.suggestedRelayURL)
+                            .font(.caption.monospaced())
+                            .foregroundColor(.ttTextTertiary)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("Use as Relay URL") {
+                            relayURLDraft = dataStore.suggestedRelayURL
+                            dataStore.relayURLString = relayURLDraft
+                        }
                     }
                 }
-
-                Text("See devices connected to a relay elsewhere — useful when you're not on the same network as the iPhone (remote/WFH testing). Devices show up in the sidebar exactly like local ones.")
+                if let error = dataStore.relayHostError {
+                    Text(error).font(.caption).foregroundColor(.ttError)
+                }
+                Text("Other Macs and devices reach this hub at the address above (same network), or through a public name your team points at this Mac.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
             }
         }
         .formStyle(.grouped)
         .padding()
-    }
-
-    private func restartRelayClientIfEnabled() {
-        guard relayClientEnabled else { return }
-        connectionManager.setRelayClientEnabled(true, host: relayClientHost, port: UInt16(clamping: relayClientPort))
-    }
-
-    // MARK: - Relay Pairing QR (Phase 8)
-
-    /// Distinct from the LAN-pairing QR in Connection Health (`ttbdebug://<ip>:<port>`, no
-    /// query string) — this one uses `ttbdebug://pair?type=relay&...`, scanned via the iOS SDK's
-    /// `TTDebugBridge.applyRelayConfig(fromQRPayload:)` to persist `config.relayHost`/`relayPort`
-    /// across app launches, instead of a one-off manual connect.
-    private var relayPairingQRSection: some View {
-        Group {
-            if let ip = connectionManager.macLocalIP {
-                let pairingString = "ttbdebug://pair?type=relay&host=\(ip)&port=\(relayServerPort)&v=1"
-                VStack(alignment: .leading, spacing: TTSpacing.sm) {
-                    Text("Scan to configure a relay-only app (Settings won't need editing again after this):")
-                        .font(.caption)
-                        .foregroundColor(.ttTextSecondary)
-
-                    if let qrImage = QRCodeEngine.generate(
-                        payload: pairingString,
-                        correction: .medium, foreground: .black, background: .white, size: 200
-                    ) {
-                        Image(nsImage: qrImage)
-                            .resizable()
-                            .interpolation(.none)
-                            .frame(width: 140, height: 140)
-                            .padding(TTSpacing.xs)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white))
-                    }
-
-                    Text(pairingString)
-                        .font(.caption2.monospaced())
-                        .foregroundColor(.ttTextTertiary)
-                        .textSelection(.enabled)
-                }
-                .padding(.top, TTSpacing.xxs)
-            }
+        .onAppear {
+            relayURLDraft = dataStore.relayURLString
+            relayHostPortDraft = dataStore.relayHostPort
         }
+    }
+
+    private var relayURLDraftIsValid: Bool {
+        let t = relayURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        return URL(string: t).map(RelayHub.isRelayURL) ?? false
     }
 
     // MARK: - Dev Tools
@@ -664,7 +602,7 @@ struct SettingsView: View {
 #Preview {
     SettingsView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .environment(StorageManager())
         .environment(DesignSystemConfig.shared)
 }

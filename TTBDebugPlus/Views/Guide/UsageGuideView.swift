@@ -209,7 +209,7 @@ struct UsageGuideView: View {
                     tipCard(
                         icon: "shield.checkered",
                         title: "Production Safety",
-                        description: "Always wrap TTDebugBridge.shared.start() in #if DEBUG to ensure zero impact on production builds. The bridge is a complete no-op when not started.",
+                        description: "Always wrap TTDebugBridge.start() in #if DEBUG to ensure zero impact on production builds. The bridge does nothing until start() is called.",
                         color: .ttError
                     )
                     

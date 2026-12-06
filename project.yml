@@ -25,6 +25,8 @@ targets:
         excludes:
           - "**/.DS_Store"
           - "Resources/Assets.xcassets"
+    dependencies:
+      - sdk: libsqlite3.tbd # LogStore (Services/Store)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.tuantruong.TTBDebugPlus

@@ -10,7 +10,7 @@ import SwiftUI
 
 struct ConsoleView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @State private var viewModel = ConsoleViewModel()
     @State private var showDetail: Bool = true
     
@@ -38,18 +38,18 @@ struct ConsoleView: View {
             }
         }
         .onAppear {
-            viewModel.syncFromConnectionManager(connectionManager)
+            viewModel.syncFromDeviceDataStore(dataStore)
         }
-        .onChange(of: connectionManager.totalConsoleLogs) {
-            viewModel.syncFromConnectionManager(connectionManager)
+        .onChange(of: dataStore.totalConsoleLogs) {
+            viewModel.syncFromDeviceDataStore(dataStore)
         }
-        .onChange(of: connectionManager.selectedDeviceId) {
-            viewModel.syncFromConnectionManager(connectionManager)
+        .onChange(of: dataStore.selectedDeviceId) {
+            viewModel.syncFromDeviceDataStore(dataStore)
         }
         .onReceive(NotificationCenter.default.publisher(for: .clearConsole)) { _ in
             viewModel.clearAll()
             // Source of truth: console only (network capture stays intact)
-            connectionManager.clearConsoleLogs()
+            dataStore.clearConsoleLogs()
         }
         // Keyboard navigation
         .onKeyPress(.upArrow) { selectPrevious(); return .handled }
@@ -168,7 +168,7 @@ struct ConsoleView: View {
                 .foregroundColor(.ttTextTertiary)
             
             // Live streaming indicator
-            Button(action: { viewModel.toggleLiveStreaming(connectionManager) }) {
+            Button(action: { viewModel.toggleLiveStreaming(dataStore) }) {
                 StatusBadge(
                     text: viewModel.isLiveStreaming ? "LIVE" : "PAUSED",
                     color: viewModel.isLiveStreaming ? .ttSuccess : .ttWarning,
@@ -180,7 +180,7 @@ struct ConsoleView: View {
             // Clear
             Button(action: {
                 viewModel.clearAll()
-                connectionManager.clearConsoleLogs()
+                dataStore.clearConsoleLogs()
             }) {
                 HStack(spacing: TTSpacing.xxs) {
                     Image(systemName: "trash")
@@ -233,7 +233,7 @@ struct ConsoleView: View {
                     icon: "terminal",
                     title: "No Console Logs",
                     subtitle: viewModel.entries.isEmpty
-                        ? "Console logs from the connected device will appear here.\nMake sure your app uses TTDebugBridge.shared.sendConsoleLog()."
+                        ? "Console logs from the connected device will appear here.\nUse TTBPrint() or TTDebugBridge.log() in your app."
                         : "No logs match the current filter."
                 )
             } else {
@@ -532,7 +532,7 @@ struct EntryDetailPanel: View {
 #Preview {
     ConsoleView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 1100, height: 700)
         .preferredColorScheme(.dark)
 }

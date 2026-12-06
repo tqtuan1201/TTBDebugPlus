@@ -131,13 +131,22 @@ extension Color {
     static let ttBannerErrorForeground = ttAdaptive(light: "#7F1D1D", dark: "#FECACA")
     static let ttBannerErrorBorder = ttAdaptive(light: "#F87171", dark: "#F87171")
 
-    // MARK: Connection channel (category axis — Bonjour vs Relay — NOT severity; Phase 9).
+    // MARK: Connection channel (category axis — USB / Simulator / LAN / Relay — NOT severity).
     // Same background/foreground/border triad discipline as the banner surfaces above, so
     // `ChannelChip` reads correctly in both Light and Dark instead of a raw `.blue`/`.purple`.
+    // D1 (7-DESIGN-AUDIT §1): USB + Simulator added, Bonjour renamed to LAN.
 
-    static let ttChannelBonjourBackground = ttAdaptive(light: "#DBEAFE", dark: "#1E3A5F")
-    static let ttChannelBonjourForeground = ttAdaptive(light: "#1E3A8A", dark: "#BFDBFE")
-    static let ttChannelBonjourBorder = ttAdaptive(light: "#93C5FD", dark: "#3B82F6")
+    static let ttChannelUsbBackground = ttAdaptive(light: "#CCFBF1", dark: "#134E4A")
+    static let ttChannelUsbForeground = ttAdaptive(light: "#115E59", dark: "#99F6E4")
+    static let ttChannelUsbBorder = ttAdaptive(light: "#5EEAD4", dark: "#2DD4BF")
+
+    static let ttChannelSimulatorBackground = ttAdaptive(light: "#E2E8F0", dark: "#1E293B")
+    static let ttChannelSimulatorForeground = ttAdaptive(light: "#334155", dark: "#CBD5E1")
+    static let ttChannelSimulatorBorder = ttAdaptive(light: "#94A3B8", dark: "#64748B")
+
+    static let ttChannelLanBackground = ttAdaptive(light: "#DBEAFE", dark: "#1E3A5F")
+    static let ttChannelLanForeground = ttAdaptive(light: "#1E3A8A", dark: "#BFDBFE")
+    static let ttChannelLanBorder = ttAdaptive(light: "#93C5FD", dark: "#3B82F6")
 
     static let ttChannelRelayBackground = ttAdaptive(light: "#EDE9FE", dark: "#3B0764")
     static let ttChannelRelayForeground = ttAdaptive(light: "#5B21B6", dark: "#DDD6FE")

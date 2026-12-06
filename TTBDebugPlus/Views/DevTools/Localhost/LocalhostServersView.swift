@@ -9,7 +9,6 @@ import AppKit
 import SwiftUI
 
 struct LocalhostServersView: View {
-    @Environment(ConnectionManager.self) private var connectionManager
     @State private var viewModel = LocalhostServersViewModel()
 
     var body: some View {
@@ -38,9 +37,6 @@ struct LocalhostServersView: View {
         }
         .onDisappear {
             viewModel.onDisappear()
-        }
-        .onChange(of: connectionManager.serverPorts) { _, _ in
-            viewModel.updateProtectedPorts(protectedPortSet)
         }
         .sheet(isPresented: $viewModel.isEditorPresented) {
             if let draft = viewModel.editorDraft {
@@ -93,9 +89,9 @@ struct LocalhostServersView: View {
         }
     }
 
-    private var protectedPortSet: Set<Int> {
-        Set(connectionManager.serverPorts.values.map { Int($0) })
-    }
+    /// DebugKit no longer listens on a LAN port (the USB bridge is loopback-only and picks
+    /// a free port), so no localhost server row is protected.
+    private var protectedPortSet: Set<Int> { [] }
 
     // MARK: - Toolbar
 

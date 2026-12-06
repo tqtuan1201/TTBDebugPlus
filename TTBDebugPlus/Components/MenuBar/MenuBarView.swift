@@ -11,7 +11,7 @@ import SwiftUI
 
 struct MenuBarView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @Environment(DesignSystemConfig.self) private var designConfig
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -40,43 +40,27 @@ struct MenuBarView: View {
         return CGFloat(visibleRows * 46) + 12
     }
     
+    /// D3: USB / Simulator / LAN / Relay connect by themselves — the panel shows what is
+    /// connected instead of a Start / Stop server switch.
     private var serverStatusDetail: String {
-        if connectionManager.isServerRunning {
-            let ports = connectionManager.serverPorts.values.sorted()
-            guard !ports.isEmpty else {
-                return "Waiting for network interface"
-            }
-            return ports.map { ":\($0)" }.joined(separator: "  ")
+        let online = dataStore.onlineDevices
+        if let first = online.first {
+            let rest = online.count > 1 ? " +\(online.count - 1)" : ""
+            return "\(first.displayName) · \(first.connectionChannel.badgeLabel)\(rest)"
         }
-        if connectionManager.isLifecycleActive {
-            return "Binding ports…"
-        }
-        // Match main sidebar copy — tools-first default
-        return "Tools ready · start when you need a device"
+        return "Plug in a device or run an app in Simulator"
     }
-    
+
     private var serverModeTitle: String {
-        if connectionManager.isServerRunning {
-            return "Server Active"
-        }
-        if connectionManager.isLifecycleActive {
-            return "Server Starting…"
-        }
-        return "Server Stopped"
+        dataStore.onlineDevices.isEmpty ? "Waiting for a device" : "Connected"
     }
-    
+
     private var serverModeColor: Color {
-        if connectionManager.isServerRunning {
-            return .ttSuccess
-        }
-        if connectionManager.isLifecycleActive {
-            return .ttWarning
-        }
-        return .ttError
+        dataStore.onlineDevices.isEmpty ? .ttTextMuted : .ttSuccess
     }
 
     private var headerAccessibilityLabel: String {
-        let onlineCount = connectionManager.onlineDevices.count
+        let onlineCount = dataStore.onlineDevices.count
         let deviceStatus = onlineCount == 0 ? "No devices online" : "\(onlineCount) devices online"
         return "\(AppBrand.name). \(AppBrand.tagline). \(AppBrand.versionLabel). \(deviceStatus)"
     }
@@ -173,11 +157,11 @@ struct MenuBarView: View {
                     .padding(.vertical, TTSpacing.xxxs)
                     .background(Capsule().fill(Color.ttSurface))
 
-                if connectionManager.onlineDevices.count > 0 {
-                    Label("\(connectionManager.onlineDevices.count)", systemImage: AppIcon.device)
+                if dataStore.onlineDevices.count > 0 {
+                    Label("\(dataStore.onlineDevices.count)", systemImage: AppIcon.device)
                         .font(TTFont.labelSmall)
                         .foregroundColor(.ttSuccess)
-                        .accessibilityLabel("\(connectionManager.onlineDevices.count) devices online")
+                        .accessibilityLabel("\(dataStore.onlineDevices.count) devices online")
                 }
             }
         }
@@ -189,7 +173,7 @@ struct MenuBarView: View {
     
     // MARK: - Server Status
     // Vertical stack matching main-window sidebar + attached design:
-    // title → status line → full-width Start/Stop → icon tool row (never clipped).
+    // title → status line → icon tool row (never clipped).
     
     private var serverStatusSection: some View {
         VStack(alignment: .leading, spacing: TTSpacing.md) {
@@ -222,44 +206,21 @@ struct MenuBarView: View {
                     .truncationMode(.tail)
             }
             
-            // Primary Start / Stop — reserved height for both styles (stable cold start)
-            Group {
-                if connectionManager.isLifecycleActive {
-                    Button(action: toggleServer) {
-                        Label("Stop Server", systemImage: AppIcon.stopServer)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ttOutlined)
-                    .accessibilityLabel("Stop Server")
-                    .help("Stop the debug bridge server")
-                } else {
-                    Button(action: toggleServer) {
-                        Label("Start Server", systemImage: AppIcon.startServer)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ttPrimary)
-                    .accessibilityLabel("Start Server")
-                    .help("Start the debug bridge when you need a device connection")
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: TTSpacing.accessibleControlHit, alignment: .center)
-            
             // Secondary server tools — fixed min height so icons never clip at panel edge
             HStack(spacing: TTSpacing.xs) {
-                DeviceSessionMenuButton(showsLabel: true)
-                NetworkInterfaceMenuButton(showsLabel: true)
-                
-                Button(action: { connectionManager.forceReconnect() }) {
-                    Label("Reconnect", systemImage: AppIcon.reconnect)
+                DeviceSessionMenuButton(showsLabel: true, opensMainWindowToPair: true)
+
+                Button(action: { dataStore.retrySelected() }) {
+                    Label("Retry", systemImage: AppIcon.reconnect)
                         .font(TTFont.labelSmall)
-                        .foregroundColor(connectionManager.isLifecycleActive ? .ttWarning : .ttTextMuted)
+                        .foregroundColor(canRetry ? .ttWarning : .ttTextMuted)
                         .frame(maxWidth: .infinity, minHeight: TTSpacing.accessibleControlHit)
                         .background(menuBarSecondaryControlBackground)
                 }
                 .buttonStyle(.plain)
-                .disabled(!connectionManager.isLifecycleActive)
-                .help("Force Reconnect (restart Bonjour, keep logs)")
-                .accessibilityLabel("Force Reconnect")
+                .disabled(!canRetry)
+                .help("Reconnect to the selected device now (logs are kept)")
+                .accessibilityLabel("Retry connection")
             }
         }
         .padding(.horizontal, TTSpacing.md)
@@ -278,23 +239,16 @@ struct MenuBarView: View {
     }
 
     private var serverModeIcon: String {
-        if connectionManager.isServerRunning {
-            return AppIcon.connectionHealth
-        }
-        if connectionManager.isLifecycleActive {
-            return AppIcon.reconnect
-        }
-        return AppIcon.connectionOffline
+        dataStore.onlineDevices.isEmpty ? AppIcon.connectionOffline : AppIcon.connectionHealth
     }
 
     private var serverStatusLabel: String {
-        if connectionManager.isServerRunning {
-            return "ONLINE"
-        }
-        if connectionManager.isLifecycleActive {
-            return "STARTING"
-        }
-        return "OFFLINE"
+        dataStore.onlineDevices.isEmpty ? "WAITING" : "ONLINE"
+    }
+
+    private var canRetry: Bool {
+        guard let d = dataStore.selectedDevice else { return false }
+        return !d.isImported
     }
 
     private var menuBarSecondaryControlBackground: some View {
@@ -316,7 +270,7 @@ struct MenuBarView: View {
                 .tracking(0.5)
                 .padding(.horizontal, TTSpacing.md)
             
-            if connectionManager.connectedDevices.isEmpty {
+            if dataStore.connectedDevices.isEmpty {
                 HStack(spacing: TTSpacing.xs) {
                     Image(systemName: AppIcon.connectionOffline)
                         .font(TTFont.bodySmall)
@@ -328,7 +282,7 @@ struct MenuBarView: View {
                 .padding(.horizontal, TTSpacing.md)
                 .padding(.vertical, TTSpacing.xxs)
             } else {
-                ForEach(connectionManager.connectedDevices) { session in
+                ForEach(dataStore.connectedDevices) { session in
                     MenuBarDeviceRow(session: session)
                 }
             }
@@ -466,7 +420,7 @@ struct MenuBarView: View {
                 title: "Clear All Logs",
                 shortcut: "⌘K"
             ) {
-                connectionManager.clearAllLogs()
+                dataStore.clearAllLogs()
             }
             
             MenuBarActionButton(
@@ -474,7 +428,7 @@ struct MenuBarView: View {
                 title: "Capture Screenshot",
                 shortcut: "⇧⌘C"
             ) {
-                connectionManager.requestScreenshot()
+                dataStore.requestScreenshot()
             }
         }
     }
@@ -488,7 +442,7 @@ struct MenuBarView: View {
                 title: "Open Full App",
                 shortcut: ""
             ) {
-                activateMainWindow(preferDevToolsIfServerStopped: true)
+                activateMainWindow()
             }
             
             Divider()
@@ -551,13 +505,9 @@ struct MenuBarView: View {
     
     // MARK: - Navigation
     
-    private func toggleServer() {
-        connectionManager.toggleServer()
-    }
-    
     private func openDevTool(_ tool: DevTool) {
         appState.openDevTool(tool)
-        activateMainWindow(preferDevToolsIfServerStopped: false)
+        activateMainWindow()
     }
     
     private func openDevToolPopover(_ tool: DevTool) {
@@ -574,14 +524,11 @@ struct MenuBarView: View {
     
     private func openDevToolsMenu() {
         appState.openDevToolsMenu()
-        activateMainWindow(preferDevToolsIfServerStopped: false)
+        activateMainWindow()
     }
     
-    /// Opens the main window. When the server is stopped, optionally land on Dev Tools.
-    private func activateMainWindow(preferDevToolsIfServerStopped: Bool) {
-        if preferDevToolsIfServerStopped {
-            appState.preferDevToolsWhenServerStopped(serverActive: connectionManager.isLifecycleActive)
-        }
+    /// Opens the main window.
+    private func activateMainWindow() {
         NSApplication.shared.activate(ignoringOtherApps: true)
         openWindow(id: "main-window")
     }

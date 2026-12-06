@@ -3,7 +3,7 @@
 //  TTBDebugPlus
 //
 //  Created by TuanTruong on 2026-03-27.
-//  Hardened 2026-07-10: full deviceId mirror, drive sync from ConnectionManager.uiNow
+//  Hardened 2026-07-10: full deviceId mirror, drive sync from DeviceDataStore.uiNow
 //  (no private 5s timer). Unified window chrome (no light titlebar strip).
 //
 
@@ -11,13 +11,11 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
+    @Environment(ConnectionViewModel.self) private var connection
     @Environment(DesignSystemConfig.self) private var designConfig
     @Environment(\.colorScheme) private var colorScheme
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    /// One-time tip when launch lands with server stopped (tool-first default).
-    @AppStorage("hasSeenServerStoppedTip") private var hasSeenServerStoppedTip: Bool = false
-    @State private var showServerStoppedTip: Bool = false
 
     var body: some View {
         // Establish dependency so Apply (layout metrics) re-evaluates TTFont/TTSpacing readers.
@@ -25,7 +23,7 @@ struct ContentView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             // MARK: - Sidebar
             // Keep server chrome (Start/Stop) outside any split-view list chrome.
-            // min width must fit full-width Start Server + tool icons.
+            // min width fits the device picker + tool icons.
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 300)
                 .background(Color.ttBackground)
@@ -34,10 +32,6 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 // Top Tab Bar
                 TabBarView()
-
-                if showServerStoppedTip {
-                    serverGateBanner
-                }
 
                 // Content area based on selected tab
                 mainContentView
@@ -57,6 +51,12 @@ struct ContentView: View {
             ToolbarItem(placement: .navigation) {
                 windowTitleLabel
             }
+            // D1 (AC-29): state + path + reason; hidden until a device is picked.
+            ToolbarItem(placement: .primaryAction) {
+                if let chip = connection.chip {
+                    ConnectionStatusChip(model: chip) { appState.selectedTab = .connectionHealth }
+                }
+            }
         }
         .toolbarBackground(Color.ttBackground, for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
@@ -72,96 +72,29 @@ struct ContentView: View {
         )) { draft in
             SaveTemplateSheet(draft: draft)
         }
+        // D2: one pairing sheet for the window (picker, Connection Health, device menu).
+        .pairingSheet(connection)
         .onAppear {
-            syncAppStateFromConnectionManager()
-            // Defer tip + tab preference until after first split-view layout so the
-            // server-stopped cold start does not measure sidebar under a shifting detail pane.
-            DispatchQueue.main.async {
-                applyServerStoppedDefaultsIfNeeded()
-            }
+            syncAppStateFromDeviceDataStore()
         }
-        .onChange(of: connectionManager.totalAPILogs) {
-            syncAppStateFromConnectionManager()
+        .onChange(of: dataStore.totalAPILogs) {
+            syncAppStateFromDeviceDataStore()
         }
-        .onChange(of: connectionManager.totalConsoleLogs) {
-            syncAppStateFromConnectionManager()
+        .onChange(of: dataStore.totalConsoleLogs) {
+            syncAppStateFromDeviceDataStore()
         }
-        .onChange(of: connectionManager.totalPerformanceMetrics) {
-            syncAppStateFromConnectionManager()
+        .onChange(of: dataStore.totalPerformanceMetrics) {
+            syncAppStateFromDeviceDataStore()
         }
-        .onChange(of: connectionManager.connectedDevices.count) {
-            syncAppStateFromConnectionManager()
+        .onChange(of: dataStore.connectedDevices.count) {
+            syncAppStateFromDeviceDataStore()
         }
-        .onChange(of: connectionManager.selectedDeviceId) {
-            syncAppStateFromConnectionManager()
-        }
-        .onChange(of: connectionManager.isServerRunning) { _, serverRunning in
-            if !serverRunning {
-                appState.preferDevToolsWhenServerStopped(serverActive: false)
-            }
-            syncAppStateFromConnectionManager()
-        }
-        .onChange(of: connectionManager.isLifecycleActive) { _, active in
-            if active {
-                showServerStoppedTip = false
-            }
-            syncAppStateFromConnectionManager()
-        }
-        .onChange(of: appState.selectedTab) { _, selectedTab in
-            guard !connectionManager.isServerRunning,
-                  selectedTab.requiresLiveServer else { return }
-            appState.openDevToolsMenu()
+        .onChange(of: dataStore.selectedDeviceId) {
+            syncAppStateFromDeviceDataStore()
         }
         // Shared connection clock — refreshes isOnline / metrics without a private Timer
-        .onChange(of: connectionManager.uiNow) {
-            syncAppStateFromConnectionManager()
-        }
-    }
-
-    // MARK: - Server-off banners
-
-    private var serverGateBanner: some View {
-        return TTBanner(
-            kind: .info,
-            message: "Server stopped — Start when you need device debug. Dev Tools work without the server.",
-            title: connectionManager.isLifecycleActive ? nil : "Tools ready",
-            trailing: AnyView(
-                HStack(spacing: TTSpacing.sm) {
-                    if !connectionManager.isLifecycleActive {
-                        Button("Start Server") {
-                            connectionManager.startServer()
-                            dismissServerBanners()
-                        }
-                        .buttonStyle(.ttPrimaryCompact)
-                    }
-                    Button {
-                        dismissServerBanners()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.ttIcon(TTIcon.md))
-                            .fontWeight(.semibold)
-                            .foregroundColor(TTBannerKind.info.foreground)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dismiss")
-                }
-            )
-        )
-        .padding(.horizontal, TTSpacing.sectionPadding)
-        .padding(.top, TTSpacing.sm)
-    }
-
-    private func dismissServerBanners() {
-        showServerStoppedTip = false
-        hasSeenServerStoppedTip = true
-    }
-
-    /// Tool-first defaults when the debug bridge is not running.
-    private func applyServerStoppedDefaultsIfNeeded() {
-        guard !connectionManager.isServerRunning else { return }
-        appState.preferDevToolsWhenServerStopped(serverActive: false)
-        if !hasSeenServerStoppedTip {
-            showServerStoppedTip = true
+        .onChange(of: dataStore.uiNow) {
+            syncAppStateFromDeviceDataStore()
         }
     }
 
@@ -202,27 +135,27 @@ struct ContentView: View {
         }
     }
 
-    /// Sync ConnectionManager's live data into AppState for views that still use it.
-    /// Connection domain remains owned by ConnectionManager (single source of truth).
-    private func syncAppStateFromConnectionManager() {
-        appState.isServerRunning = connectionManager.isServerRunning
-        appState.totalEvents = connectionManager.totalAPILogs + connectionManager.totalConsoleLogs
-        appState.selectedDeviceId = connectionManager.selectedDeviceId
+    /// Sync DeviceDataStore's live data into AppState for views that still use it.
+    /// Connection domain remains owned by DeviceDataStore (single source of truth).
+    private func syncAppStateFromDeviceDataStore() {
+        appState.hasOnlineDevice = !dataStore.onlineDevices.isEmpty
+        appState.totalEvents = dataStore.totalAPILogs + dataStore.totalConsoleLogs
+        appState.selectedDeviceId = dataStore.selectedDeviceId
 
         // Use full deviceId — shortId is display-only (avoids prefix collisions)
-        appState.connectedDevices = connectionManager.connectedDevices.map { session in
+        appState.connectedDevices = dataStore.connectedDevices.map { session in
             ConnectedDevice(
                 id: session.id,
                 name: session.displayName,
                 osVersion: session.osVersionString,
                 appName: session.appNameString,
-                appVersion: session.deviceInfo?.appVersion ?? "Unknown",
-                isConnected: session.isOnline(relativeTo: connectionManager.uiNow),
+                appVersion: session.appVersionString ?? "Unknown",
+                isConnected: session.isOnline,
                 isSimulator: session.isSimulator
             )
         }
 
-        if let perf = connectionManager.selectedDevice?.latestPerformance {
+        if let perf = dataStore.selectedDevice?.latestPerformance {
             appState.memoryUsage = perf.memoryUsedMB
             appState.cpuUsage = perf.cpuUsage
         } else {
@@ -235,6 +168,6 @@ struct ContentView: View {
 #Preview {
     ContentView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 1200, height: 800)
 }

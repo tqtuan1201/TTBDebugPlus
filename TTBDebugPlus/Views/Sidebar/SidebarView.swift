@@ -10,7 +10,8 @@ import SwiftUI
 
 struct SidebarView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
+    @Environment(ConnectionViewModel.self) private var connection
     /// One-shot flag after window chrome settles (does not remount the view).
     @State private var chromeLayoutSettled = false
 
@@ -21,8 +22,8 @@ struct SidebarView: View {
     
     var body: some View {
         // No GeometryReader: first-pass size is often 0×0 in NavigationSplitView while
-        // server is still stopped, which collapsed branding + Start Server until a
-        // lifecycle toggle forced remeasure.
+        // the window first opens, which collapsed branding + the status card until a
+        // later layout pass forced remeasure.
         VStack(spacing: 0) {
             Color.clear
                 .frame(height: Self.titlebarClearance)
@@ -39,6 +40,8 @@ struct SidebarView: View {
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: TTSpacing.md) {
+                        // D1: one row per device (new transport). Legacy section stays until D3.
+                        DevicePickerView(connection: connection, onPair: { connection.startPairing() })
                         connectedDevicesSection
                         navigationSection
                     }
@@ -115,11 +118,9 @@ struct SidebarView: View {
         .accessibilityLabel("\(AppBrand.name). \(AppBrand.tagline). \(AppBrand.versionLabel)")
     }
     
-    // MARK: - Server Control
+    // MARK: - Link Status
 
     private var serverControlCard: some View {
-        let lifecycleOn = connectionManager.isLifecycleActive
-
         return VStack(alignment: .leading, spacing: TTSpacing.md) {
             HStack(spacing: TTSpacing.inputPaddingH) {
                 ZStack {
@@ -159,45 +160,22 @@ struct SidebarView: View {
                 Spacer(minLength: 0)
             }
             
-            // Reserved height so Primary vs Outlined style swap cannot collapse chrome.
-            Group {
-                if lifecycleOn {
-                    Button(action: { connectionManager.toggleServer() }) {
-                        Label("Stop Server", systemImage: AppIcon.stopServer)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ttOutlined)
-                    .accessibilityLabel("Stop Server")
-                    .help("Stop the debug bridge server")
-                } else {
-                    Button(action: { connectionManager.toggleServer() }) {
-                        Label("Start Server", systemImage: AppIcon.startServer)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ttPrimary)
-                    .accessibilityLabel("Start Server")
-                    .help("Start the debug bridge when you need a device connection")
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: TTSpacing.accessibleControlHit, alignment: .center)
-            
-            // Shared popovers, presented as accessible labeled controls in the sidebar.
+            // USB and Simulator are listened for from launch (AC-2): no Start / Stop.
             HStack(spacing: TTSpacing.xs) {
                 DeviceSessionMenuButton(showsLabel: true)
-                NetworkInterfaceMenuButton(showsLabel: true)
             }
 
-            Button(action: { connectionManager.forceReconnect() }) {
-                Label("Reconnect Server", systemImage: AppIcon.reconnect)
+            Button(action: { dataStore.retrySelected() }) {
+                Label("Retry Connection", systemImage: AppIcon.reconnect)
                     .font(TTFont.labelSmall)
-                    .foregroundColor(lifecycleOn ? .ttWarning : .ttTextMuted)
+                    .foregroundColor(canRetry ? .ttWarning : .ttTextMuted)
                     .frame(maxWidth: .infinity, minHeight: TTSpacing.accessibleControlHit)
                     .background(secondaryControlBackground)
             }
             .buttonStyle(.plain)
-            .disabled(!lifecycleOn)
-            .help("Force Reconnect (restart Bonjour, keep logs)")
-            .accessibilityLabel("Force Reconnect")
+            .disabled(!canRetry)
+            .help("Retry the selected device now (keeps logs)")
+            .accessibilityLabel("Retry Connection")
         }
         .padding(TTSpacing.md)
         .background(
@@ -222,60 +200,36 @@ struct SidebarView: View {
             )
     }
 
+    private var canRetry: Bool {
+        guard let d = dataStore.selectedDevice else { return false }
+        return !d.isImported && !d.isOnline
+    }
+
     private var serverStatusColor: Color {
-        if connectionManager.isServerRunning {
-            return .ttSuccess
-        }
-        if connectionManager.isLifecycleActive {
-            return .ttWarning
-        }
-        return .ttError
+        if dataStore.selectedDevice?.isLinkWarning == true { return .ttWarning }
+        return dataStore.onlineDevices.isEmpty ? .ttTextTertiary : .ttSuccess
     }
 
     private var serverStatusIcon: String {
-        if connectionManager.isServerRunning {
-            return AppIcon.connectionHealth
-        }
-        if connectionManager.isLifecycleActive {
-            return AppIcon.reconnect
-        }
-        return AppIcon.connectionOffline
+        dataStore.onlineDevices.isEmpty ? AppIcon.connectionOffline : AppIcon.connectionHealth
     }
 
     private var serverStatusLabel: String {
-        if connectionManager.isServerRunning {
-            return "ONLINE"
-        }
-        if connectionManager.isLifecycleActive {
-            return "STARTING"
-        }
-        return "OFFLINE"
+        dataStore.onlineDevices.isEmpty ? "WAITING" : "ONLINE"
     }
 
     private var serverStatusTitle: String {
-        if connectionManager.isServerRunning {
-            return "Server Active"
-        }
-        if connectionManager.isLifecycleActive {
-            return "Server Starting…"
-        }
-        return "Server Stopped"
+        dataStore.onlineDevices.isEmpty ? "Waiting for a device" : "Connected"
     }
 
     private var serverStatusSubtitle: String {
-        if connectionManager.isServerRunning {
-            let ports = connectionManager.serverPorts.values.sorted()
-            if ports.isEmpty {
-                return "Waiting for network interface"
-            }
-            return ports.map { ":\($0)" }.joined(separator: "  ")
+        if let d = dataStore.onlineDevices.first {
+            let more = dataStore.onlineDevices.count - 1
+            return d.displayName + (more > 0 ? "  +\(more)" : "")
         }
-        if connectionManager.isLifecycleActive {
-            return "Binding ports…"
-        }
-        return "Tools ready · start when you need a device"
+        return "Plug in a device or run an app in Simulator"
     }
-    
+
     // MARK: - Connected Devices
     private var connectedDevicesSection: some View {
         VStack(alignment: .leading, spacing: TTSpacing.xs) {
@@ -287,7 +241,7 @@ struct SidebarView: View {
                 
                 Spacer()
                 
-                Text("\(connectionManager.onlineDevices.count)")
+                Text("\(dataStore.onlineDevices.count)")
                     .font(TTFont.badge)
                     .foregroundColor(.ttPrimary)
                     .padding(.horizontal, TTSpacing.xs)
@@ -298,7 +252,7 @@ struct SidebarView: View {
                     )
             }
             
-            if connectionManager.connectedDevices.isEmpty {
+            if dataStore.connectedDevices.isEmpty {
                 // No devices — show network hint
                 VStack(alignment: .leading, spacing: TTSpacing.xs) {
                     HStack(spacing: TTSpacing.sm) {
@@ -310,42 +264,27 @@ struct SidebarView: View {
                             .foregroundColor(.ttTextTertiary)
                     }
                     
-                    if let ip = connectionManager.macLocalIP {
-                        HStack(spacing: TTSpacing.xxs) {
-                            Image(systemName: AppIcon.network)
-                                .font(.ttIcon(TTIcon.xs))
-                                .foregroundColor(.ttTextMuted)
-                            Text("Mac IP: \(ip)")
-                                .font(TTFont.codeSmall)
-                                .foregroundColor(.ttTextMuted)
-                        }
-                        .padding(.leading, TTSpacing.controlHit)
-                    }
-                    
                     Button(action: { appState.selectedTab = .connectionHealth }) {
                         Text("View Diagnostics →")
                             .font(TTFont.labelSmall)
                             .foregroundColor(.ttPrimary)
                     }
                     .buttonStyle(.plain)
-                    .disabled(!connectionManager.isServerRunning)
                     .padding(.leading, TTSpacing.controlHit)
                 }
                 .padding(.vertical, TTSpacing.sm)
                 .padding(.horizontal, TTSpacing.xxs)
             } else {
-                ForEach(connectionManager.connectedDevices) { session in
+                ForEach(dataStore.connectedDevices) { session in
                     DeviceRowView(
                         session: session,
-                        isSelected: connectionManager.selectedDeviceId == session.id,
-                        now: connectionManager.uiNow
+                        isSelected: dataStore.selectedDeviceId == session.id,
+                        now: dataStore.uiNow
                     )
                     .onTapGesture {
-                        guard connectionManager.isServerRunning else { return }
-                        connectionManager.selectedDeviceId = session.id
+                        dataStore.selectedDeviceId = session.id
                         appState.selectedTab = .device
                     }
-                    .allowsHitTesting(connectionManager.isServerRunning)
                 }
             }
         }
@@ -355,12 +294,10 @@ struct SidebarView: View {
     private var navigationSection: some View {
         VStack(spacing: TTSpacing.xxs) {
             ForEach(SidebarSection.allCases) { section in
-                let gated = section.requiresLiveServer && !connectionManager.isServerRunning
                 SidebarItemView(
                     section: section,
                     isSelected: appState.selectedSidebarItem == section,
-                    badge: badgeCount(for: section),
-                    isGated: gated
+                    badge: badgeCount(for: section)
                 ) {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         appState.selectedSidebarItem = section
@@ -380,9 +317,9 @@ struct SidebarView: View {
     
     private func badgeCount(for section: SidebarSection) -> Int? {
         switch section {
-        case .devices:          return connectionManager.onlineDevices.count > 0 ? connectionManager.onlineDevices.count : nil
-        case .logs:             return connectionManager.totalConsoleLogs > 0 ? connectionManager.totalConsoleLogs : nil
-        case .network:          return connectionManager.totalAPILogs > 0 ? connectionManager.totalAPILogs : nil
+        case .devices:          return dataStore.onlineDevices.count > 0 ? dataStore.onlineDevices.count : nil
+        case .logs:             return dataStore.totalConsoleLogs > 0 ? dataStore.totalConsoleLogs : nil
+        case .network:          return dataStore.totalAPILogs > 0 ? dataStore.totalAPILogs : nil
         case .performance:      return nil
         case .devtools:         return nil
         case .connectionHealth: return nil
@@ -433,11 +370,11 @@ struct SidebarView: View {
 struct DeviceRowView: View {
     let session: DeviceSession
     var isSelected: Bool = false
-    /// Shared connection clock from ConnectionManager (optional; falls back to Date()).
+    /// Shared connection clock from DeviceDataStore (optional; falls back to Date()).
     var now: Date = Date()
 
-    private var online: Bool { session.isOnline(relativeTo: now) }
-    private var warning: Bool { session.isHeartbeatWarning(relativeTo: now) }
+    private var online: Bool { session.isOnline }
+    private var warning: Bool { session.isLinkWarning }
 
     var body: some View {
         HStack(spacing: TTSpacing.inputPaddingH) {
@@ -491,16 +428,13 @@ struct SidebarItemView: View {
     let section: SidebarSection
     let isSelected: Bool
     var badge: Int? = nil
-    var isGated: Bool = false
     let action: () -> Void
 
     private var iconColor: Color {
-        if isGated { return .ttTextMuted }
         return isSelected ? .ttPrimary : .ttTextTertiary
     }
 
     private var titleColor: Color {
-        if isGated { return .ttTextMuted }
         return isSelected ? .ttPrimary : .ttTextSecondary
     }
     
@@ -518,7 +452,7 @@ struct SidebarItemView: View {
                 
                 Spacer()
                 
-                if let badge = badge, !isGated {
+                if let badge = badge {
                     Text("\(badge)")
                         .font(TTFont.badge)
                         .foregroundColor(.ttTextTertiary)
@@ -530,21 +464,19 @@ struct SidebarItemView: View {
                         )
                 }
             }
-            .opacity(isGated ? 0.55 : 1)
             .contentShape(Rectangle())
         }
-        .buttonStyle(TTSidebarItemStyle(isSelected: isSelected && !isGated))
-        .disabled(isGated)
-        .help(isGated ? "Start Server to use this section" : section.rawValue)
-        .accessibilityLabel(isGated ? "\(section.rawValue), requires server" : section.rawValue)
-        .accessibilityHint(isGated ? "Unavailable while the server is stopped" : "Open \(section.rawValue)")
+        .buttonStyle(TTSidebarItemStyle(isSelected: isSelected))
+        .help(section.rawValue)
+        .accessibilityLabel(section.rawValue)
+        .accessibilityHint("Open \(section.rawValue)")
     }
 }
 
 #Preview("Sidebar · tall") {
     SidebarView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 240, height: 800)
         .preferredColorScheme(.dark)
 }
@@ -552,7 +484,7 @@ struct SidebarItemView: View {
 #Preview("Sidebar · short · server stopped") {
     SidebarView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 240, height: 520)
         .preferredColorScheme(.dark)
 }

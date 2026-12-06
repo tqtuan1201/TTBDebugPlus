@@ -10,7 +10,7 @@ import SwiftUI
 
 struct NetworkView: View {
     @Environment(AppState.self) var appState
-    @Environment(ConnectionManager.self) var connectionManager
+    @Environment(DeviceDataStore.self) var dataStore
     @State private var viewModel = NetworkViewModel()
     @State private var showDetail: Bool = true
     @State private var showCURLCopied: Bool = false
@@ -87,10 +87,10 @@ struct NetworkView: View {
         .onKeyPress(.upArrow) { viewModel.selectPrevious(); showDetail = true; return .handled }
         .onKeyPress(.downArrow) { viewModel.selectNext(); showDetail = true; return .handled }
         .onAppear {
-            viewModel.syncFromConnectionManager(connectionManager)
+            viewModel.syncFromDeviceDataStore(dataStore)
         }
-        .onChange(of: connectionManager.totalAPILogs) {
-            viewModel.syncFromConnectionManager(connectionManager)
+        .onChange(of: dataStore.totalAPILogs) {
+            viewModel.syncFromDeviceDataStore(dataStore)
         }
         .alert("Export Failed", isPresented: Binding(
             get: { exportErrorMessage != nil },
@@ -511,7 +511,7 @@ struct NetworkView: View {
             }
             
             // Live/Pause toggle — high-contrast soft pill (never status.opacity alone)
-            Button(action: { viewModel.toggleLiveStreaming(connectionManager) }) {
+            Button(action: { viewModel.toggleLiveStreaming(dataStore) }) {
                 TTStatusPill(
                     text: viewModel.isLiveStreaming ? "LIVE" : "PAUSED",
                     kind: viewModel.isLiveStreaming ? .success : .warning,
@@ -523,7 +523,7 @@ struct NetworkView: View {
             .accessibilityLabel(viewModel.isLiveStreaming ? "Pause Live Updates" : "Resume Live Updates")
             
             // Refresh
-            Button(action: { viewModel.forceRefresh(connectionManager) }) {
+            Button(action: { viewModel.forceRefresh(dataStore) }) {
                 Image(systemName: "arrow.clockwise")
                     .font(.ttIcon(TTIcon.md))
                     .foregroundColor(.ttTextTertiary)
@@ -534,7 +534,7 @@ struct NetworkView: View {
             .accessibilityLabel("Refresh Network Data")
             
             // Clear all requests
-            Button(action: { viewModel.clearAll(connectionManager) }) {
+            Button(action: { viewModel.clearAll(dataStore) }) {
                 Image(systemName: "trash")
                     .font(.ttIcon(TTIcon.md))
                     .foregroundColor(.ttTextTertiary)
@@ -795,14 +795,21 @@ struct NetworkView: View {
     
     private func exportHAR() {
         let stripAuth = UserDefaults.standard.object(forKey: "maskAuthHeaders") as? Bool ?? true
-        let har = viewModel.generateHARExport(stripAuth: stripAuth)
+        // AC-21: the HAR comes from LogStore (every captured session), not the on-screen list.
+        let har: Data
+        do {
+            har = try dataStore.exportHAR(maskAuthorization: stripAuth)
+        } catch {
+            exportErrorMessage = "Could not export HAR file: \(error.localizedDescription)"
+            return
+        }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "DebugKit_Export.har"
         panel.allowedContentTypes = [.json]
         panel.begin { response in
             if response == .OK, let url = panel.url {
                 do {
-                    try har.write(to: url, atomically: true, encoding: .utf8)
+                    try har.write(to: url, options: .atomic)
                     showHARExported = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { showHARExported = false }
                 } catch {
@@ -816,7 +823,7 @@ struct NetworkView: View {
 #Preview {
     NetworkView()
         .environment(AppState())
-        .environment(ConnectionManager())
+        .environment(DeviceDataStore())
         .frame(width: 1100, height: 700)
         .preferredColorScheme(.dark)
 }
