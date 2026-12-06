@@ -92,6 +92,22 @@
       "reason": "Same finding as 512a67a03a03 / 0941eed923fb. Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02). Fingerprint moved in D3 because the Settings, guide and welcome texts were rewritten for the new connection model.",
       "by": "agent",
       "date": "2026-12-03"
+    },
+    {
+      "fingerprint": "c7e8dd7fd508",
+      "rule": "pm-reason-missing",
+      "decision": "not-applicable",
+      "reason": "Same finding as 804b1ef458c8 / 105bee0776da. Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02). Fingerprint moved 2026-12-06 because older UserDefaults/file-timestamp call sites shifted lines during the UI audit; no new required-reason API was added.",
+      "by": "agent",
+      "date": "2026-12-06"
+    },
+    {
+      "fingerprint": "3d5f17c0b213",
+      "rule": "ui-trademark-text",
+      "decision": "not-applicable",
+      "reason": "Same finding as 512a67a03a03 / 0941eed923fb / 90c8eec31b2e. Internal team tool shipped as a notarized Developer ID DMG; never submitted to App Review (user decision 2026-12-02). Fingerprint moved 2026-12-06 because guide and toolbar texts were edited in the UI audit.",
+      "by": "agent",
+      "date": "2026-12-06"
     }
   ]
 }

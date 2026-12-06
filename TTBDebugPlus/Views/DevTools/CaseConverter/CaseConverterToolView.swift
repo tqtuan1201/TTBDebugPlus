@@ -41,7 +41,7 @@ struct CaseConverterToolView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.ttBackground)
-        .frame(minWidth: 860, minHeight: 540)
+        .frame(minWidth: 560, minHeight: 480)
     }
     
     private var controlsPanel: some View {

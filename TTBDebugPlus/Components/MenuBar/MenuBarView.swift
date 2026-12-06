@@ -12,6 +12,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(AppState.self) var appState
     @Environment(DeviceDataStore.self) var dataStore
+    @Environment(ScreenCaptureViewModel.self) private var captureVM
     @Environment(DesignSystemConfig.self) private var designConfig
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -428,7 +429,7 @@ struct MenuBarView: View {
                 title: "Capture Screenshot",
                 shortcut: "⇧⌘C"
             ) {
-                dataStore.requestScreenshot()
+                captureVM.requestCapture(from: dataStore)
             }
         }
     }

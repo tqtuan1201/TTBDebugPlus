@@ -376,9 +376,19 @@ final class DeviceLinkTests: XCTestCase {
 
     // MARK: Security
 
-    func testTamperedFrameClosesWithBadHmac() throws {
+    func testSingleTamperedFrameIsDroppedAndSessionStaysLive() throws {
         let (d, _, p) = try connectedPair()
+        let before = p.records.count
         d.sendTampered()
+        d.log(2)
+        eventually("records after the forged frame") { p.records.count == before + 2 }
+        XCTAssertFalse(d.byesFromMac.contains(.badHmac))
+        XCTAssertTrue(p.lastKind(is: .live))
+    }
+
+    func testTamperedFramesInARowCloseWithBadHmac() throws {
+        let (d, _, p) = try connectedPair()
+        for _ in 0..<DeviceLink.badHmacCloseThreshold { d.sendTampered() }
         eventually("bye badHmac to device") { d.byesFromMac.contains(.badHmac) }
         eventually("disconnected(authFailed)") { p.last == .disconnected(.authFailed) }
     }

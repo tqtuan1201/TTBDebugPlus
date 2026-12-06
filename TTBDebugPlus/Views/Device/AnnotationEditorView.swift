@@ -233,6 +233,8 @@ struct AnnotationEditorView: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.ttIcon(TTIcon.lg))
                 }
+                .help("Undo")
+                .accessibilityLabel("Undo")
                 .buttonStyle(.ttGhost)
                 .disabled(annotations.isEmpty)
                 .keyboardShortcut("z", modifiers: .command)
@@ -241,6 +243,8 @@ struct AnnotationEditorView: View {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.ttIcon(TTIcon.lg))
                 }
+                .help("Redo")
+                .accessibilityLabel("Redo")
                 .buttonStyle(.ttGhost)
                 .disabled(redoStack.isEmpty)
                 .keyboardShortcut("z", modifiers: [.command, .shift])
@@ -875,6 +879,8 @@ struct AnnotationEditorView: View {
                             .frame(width: 24, height: 24)
                             .background(Circle().fill(Color.ttSurface))
                     }
+                    .help("Close")
+                    .accessibilityLabel("Close")
                     .buttonStyle(.plain)
                 }
                 

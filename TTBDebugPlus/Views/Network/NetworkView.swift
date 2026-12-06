@@ -11,7 +11,8 @@ import SwiftUI
 struct NetworkView: View {
     @Environment(AppState.self) var appState
     @Environment(DeviceDataStore.self) var dataStore
-    @State private var viewModel = NetworkViewModel()
+    /// Owned by the App so the tab keeps its filters, selection and scroll state when you switch away.
+    @Environment(NetworkViewModel.self) private var viewModel
     @State private var showDetail: Bool = true
     @State private var showCURLCopied: Bool = false
     @State private var showPostmanExported: Bool = false
@@ -88,9 +89,16 @@ struct NetworkView: View {
         .onKeyPress(.downArrow) { viewModel.selectNext(); showDetail = true; return .handled }
         .onAppear {
             viewModel.syncFromDeviceDataStore(dataStore)
+            followSidebarDevice()
         }
         .onChange(of: dataStore.totalAPILogs) {
             viewModel.syncFromDeviceDataStore(dataStore)
+        }
+        // Picking a device in the sidebar scopes Network the same way it scopes Console.
+        // The menu on the right can still widen it to "All Devices".
+        .onChange(of: dataStore.selectedDeviceId) {
+            viewModel.syncFromDeviceDataStore(dataStore)
+            followSidebarDevice()
         }
         .alert("Export Failed", isPresented: Binding(
             get: { exportErrorMessage != nil },
@@ -102,6 +110,13 @@ struct NetworkView: View {
         }
     }
     
+    private func followSidebarDevice() {
+        guard let id = dataStore.selectedDeviceId,
+              viewModel.availableDevices.contains(where: { $0.id == id }),
+              viewModel.selectedDeviceFilter != id else { return }
+        viewModel.selectedDeviceFilter = id
+    }
+
     // MARK: - Device Filter Picker
     private var deviceFilterPicker: some View {
         Menu {
@@ -239,7 +254,7 @@ struct NetworkView: View {
             if showDetail, let request = viewModel.selectedEntry {
                 NetworkDetailPaneView(
                     request: request,
-                    selectedTab: $viewModel.selectedDetailTab,
+                    selectedTab: Bindable(viewModel).selectedDetailTab,
                     onClose: { showDetail = false },
                     onOpenInEditor: { json, source in
                         appState.openInJSONEditor(json: json, source: source)
@@ -266,7 +281,7 @@ struct NetworkView: View {
                     .font(.ttIcon(TTIcon.md))
                     .foregroundColor(.ttTextTertiary)
                 
-                TextField("Filter requests...", text: $viewModel.searchText)
+                TextField("Filter requests...", text: Bindable(viewModel).searchText)
                     .textFieldStyle(.plain)
                     .font(TTFont.codeMedium)
                     .foregroundColor(.ttTextPrimary)
@@ -277,6 +292,8 @@ struct NetworkView: View {
                             .font(.ttIcon(TTIcon.md))
                             .foregroundColor(.ttTextTertiary)
                     }
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
                     .buttonStyle(.plain)
                 }
                 
@@ -478,11 +495,11 @@ struct NetworkView: View {
             Button(action: { viewModel.showOnlyPinned.toggle() }) {
                 Image(systemName: viewModel.showOnlyPinned ? "star.fill" : "star")
                     .font(.ttIcon(TTIcon.md))
-                    .foregroundColor(viewModel.showOnlyPinned ? .yellow : .ttTextTertiary)
+                    .foregroundColor(viewModel.showOnlyPinned ? .ttWarning : .ttTextTertiary)
                     .frame(width: 26, height: 26)
                     .background(
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(viewModel.showOnlyPinned ? Color.yellow.opacity(0.1) : Color.clear)
+                            .fill(viewModel.showOnlyPinned ? Color.ttWarning.opacity(0.12) : Color.clear)
                     )
             }
             .buttonStyle(.plain)
@@ -796,13 +813,18 @@ struct NetworkView: View {
     private func exportHAR() {
         let stripAuth = UserDefaults.standard.object(forKey: "maskAuthHeaders") as? Bool ?? true
         // AC-21: the HAR comes from LogStore (every captured session), not the on-screen list.
-        let har: Data
-        do {
-            har = try dataStore.exportHAR(maskAuthorization: stripAuth)
-        } catch {
-            exportErrorMessage = "Could not export HAR file: \(error.localizedDescription)"
-            return
+        // Built off the main actor (MEDIUM #3), then the save panel opens.
+        Task { @MainActor in
+            do {
+                let har = try await dataStore.exportHAR(maskAuthorization: stripAuth)
+                saveHAR(har)
+            } catch {
+                exportErrorMessage = "Could not export HAR file: \(error.localizedDescription)"
+            }
         }
+    }
+
+    private func saveHAR(_ har: Data) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "DebugKit_Export.har"
         panel.allowedContentTypes = [.json]
@@ -822,6 +844,7 @@ struct NetworkView: View {
 
 #Preview {
     NetworkView()
+        .environment(NetworkViewModel())
         .environment(AppState())
         .environment(DeviceDataStore())
         .frame(width: 1100, height: 700)

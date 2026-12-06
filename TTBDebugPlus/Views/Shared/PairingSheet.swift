@@ -60,7 +60,7 @@ struct PairingSheet: View {
 
     private var steps: some View {
         VStack(alignment: .leading, spacing: TTSpacing.xs) {
-            step(1, "Open the app on the iPhone and show the DebugKit panel.")
+            step(1, "Open the app on the iPhone and open the Debug Bridge screen (DebugBridgeViewController).")
             step(2, "Tap “Scan QR to pair over Wi-Fi…”.")
             step(3, "Point the camera at this code.")
         }

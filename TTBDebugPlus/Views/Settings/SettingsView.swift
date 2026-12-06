@@ -431,7 +431,7 @@ struct SettingsView: View {
             }
 
             Section("Wi-Fi pairing") {
-                Text("A device on Wi-Fi must be paired once: open Connection Health → Pair with QR, then scan the code from the in-app LogView on the iPhone. The pairing secret is never sent over the network.")
+                Text("A device on Wi-Fi must be paired once: open Connection Health → Pair with QR, then on the iPhone open the Debug Bridge screen and tap “Scan QR to pair over Wi-Fi…”. The pairing secret is never sent over the network.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
             }
@@ -445,7 +445,7 @@ struct SettingsView: View {
     private var relaySettings: some View {
         Form {
             Section("Relay URL") {
-                TextField("ws://relay.example.com:51820", text: $relayURLDraft)
+                TextField("wss://relay.example.com:51820", text: $relayURLDraft)
                     .font(.body.monospaced())
                     .onSubmit { dataStore.relayURLString = relayURLDraft }
                 HStack {
@@ -458,9 +458,10 @@ struct SettingsView: View {
                     .disabled(dataStore.relayURLString.isEmpty)
                 }
                 if !relayURLDraftIsValid {
-                    Text("Use a ws:// or wss:// URL.").font(.caption).foregroundColor(.ttError)
+                    Text("Use a wss:// URL. ws:// works only for a relay on this Mac or your local network.")
+                        .font(.caption).foregroundColor(.ttError)
                 }
-                Text("This Mac dials paired devices through this relay when they are not on USB, Simulator or the same Wi-Fi. A QR made for pairing carries it to the device. The relay only forwards bytes: it cannot read or forge a session.")
+                Text("This Mac dials paired devices through this relay when they are not on USB, Simulator or the same Wi-Fi. A QR made for pairing carries it to the device. The relay only forwards bytes and cannot forge a session, but frames are signed, not encrypted: use wss:// for a relay outside your network.")
                     .font(.caption)
                     .foregroundColor(.ttTextSecondary)
             }

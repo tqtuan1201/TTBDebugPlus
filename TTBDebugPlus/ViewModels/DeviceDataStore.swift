@@ -309,17 +309,23 @@ final class DeviceDataStore {
     }
 
     /// HAR 1.2 of the selected device's sessions (every device when none is picked), from LogStore.
-    func exportHAR(maskAuthorization: Bool) throws -> Data {
+    /// SQLite work runs off the main actor (MEDIUM #3): a big store must not freeze the window.
+    func exportHAR(maskAuthorization: Bool) async throws -> Data {
         let creator = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.0.0"
         if let d = selectedDevice, d.isImported, let archive = archives[d.id] {
-            return archive.exportHAR(sessionIds: archive.sessions().map(\.id), creatorName: "TTBDebugPlus",
-                                     creatorVersion: creator, maskAuthorization: maskAuthorization)
+            return await Task.detached(priority: .userInitiated) {
+                archive.exportHAR(sessionIds: archive.sessions().map(\.id), creatorName: "TTBDebugPlus",
+                                  creatorVersion: creator, maskAuthorization: maskAuthorization)
+            }.value
         }
         let ids = selectedDevice.map(\.sessionIds) ?? sessions.values.filter { !$0.isImported }.flatMap(\.sessionIds)
         guard !ids.isEmpty else { throw ExportError.nothingToExport }
-        logStore.flush()
-        return logStore.exportHAR(sessionIds: ids, creatorName: "TTBDebugPlus", creatorVersion: creator,
-                                  maskAuthorization: maskAuthorization)
+        let store = logStore
+        return await Task.detached(priority: .userInitiated) {
+            store.flush()
+            return store.exportHAR(sessionIds: ids, creatorName: "TTBDebugPlus", creatorVersion: creator,
+                                   maskAuthorization: maskAuthorization)
+        }.value
     }
 
     /// The session to put in a `.ttbsession` file: the selected device's current one.
@@ -330,19 +336,26 @@ final class DeviceDataStore {
         return (sid, "\(safe)_\(stamp).ttbsession")
     }
 
-    func exportSession(_ id: UUID, to url: URL) throws {
-        logStore.flush()
-        try logStore.exportSession(id, to: url)
+    func exportSession(_ id: UUID, to url: URL) async throws {
+        let store = logStore
+        try await Task.detached(priority: .userInitiated) {
+            store.flush()
+            try store.exportSession(id, to: url)
+        }.value
     }
 
     /// Opens a `.ttbsession` read-only and shows it as an offline device.
     @discardableResult
-    func importSession(from url: URL) throws -> DeviceSession? {
-        let archive = try LogStore.openArchive(url)
-        guard let s = archive.sessions().first else {
-            archive.close()
-            throw LogStore.StoreError.noSuchSession
-        }
+    func importSession(from url: URL) async throws -> DeviceSession? {
+        // Open, validate and read the archive off the main actor; only the view update runs here.
+        let (archive, s, records) = try await Task.detached(priority: .userInitiated) {
+            let archive = try LogStore.openArchive(url)
+            guard let s = archive.sessions().first else {
+                archive.close()
+                throw LogStore.StoreError.noSuchSession
+            }
+            return (archive, s, archive.displayRecords(sessionId: s.id))
+        }.value
         let key = s.id.uuidString
         archives[key]?.close()
         archives[key] = archive
@@ -351,7 +364,7 @@ final class DeviceDataStore {
         device.currentSessionId = s.id
         device.sessionIds = [s.id]
         device.liveness = .disconnected(.stopped)
-        for record in archive.displayRecords(sessionId: s.id) { add(record, to: device) }
+        for record in records { add(record, to: device) }
         sessions[key] = device
         trim(device)
         selectedDeviceId = key

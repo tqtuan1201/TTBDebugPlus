@@ -42,6 +42,21 @@ final class SQLiteDB {
         handle = db
         sqlite3_extended_result_codes(db, 1)
         sqlite3_busy_timeout(db, 2000)
+        // MEDIUM #4: defensive settings on every connection. A `.ttbsession` comes from
+        // someone else, so its schema (views, triggers, defaults) is never trusted, page
+        // sizes are checked as they are read, and a read-only file cannot be written even
+        // by a statement that slips through. (`sqlite3_db_config` is variadic, so these
+        // are the PRAGMA forms.)
+        var pragmas = [
+            "PRAGMA trusted_schema = OFF",
+            "PRAGMA cell_size_check = ON",
+            "PRAGMA foreign_keys = ON",
+        ]
+        if readOnly { pragmas.append("PRAGMA query_only = ON") }
+        for p in pragmas { sqlite3_exec(db, p, nil, nil, nil) }
+        // Caps on what one value or statement may hold (a crafted file cannot ask for more).
+        sqlite3_limit(db, SQLITE_LIMIT_LENGTH, 64 * 1024 * 1024)
+        sqlite3_limit(db, SQLITE_LIMIT_SQL_LENGTH, 1024 * 1024)
     }
 
     deinit { close() }

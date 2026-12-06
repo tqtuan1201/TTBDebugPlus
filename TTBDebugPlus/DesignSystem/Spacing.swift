@@ -101,6 +101,12 @@ enum TTSpacing {
     static var sheetWidePadding: CGFloat { s(60) }
     /// Large section stack gap (Usage Guide, legacy 28pt)
     static var sectionGapLarge: CGFloat { s(28) }
+    /// Metric card icon tile (Performance)
+    static var metricIconTile: CGFloat { max(44, s(44)) }
+    /// Standard chart plot height (Performance)
+    static var chartHeight: CGFloat { s(180) }
+    /// Compact chart plot height (Performance)
+    static var chartHeightCompact: CGFloat { s(150) }
 }
 
 // MARK: - Spacing View Modifier

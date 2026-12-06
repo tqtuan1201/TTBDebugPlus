@@ -11,6 +11,10 @@ import SwiftUI
 struct ConnectionStatusChip: View {
     let model: ConnectionChipModel
     var onOpenHealth: (() -> Void)? = nil
+    /// AC-31: seconds the selected device has spun (nil when it does not) and the path to word
+    /// the hint for. Only read while the chip spins, inside a 1 s timeline.
+    var waited: (() -> TimeInterval?)? = nil
+    var hintPath: TransportPath? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -23,6 +27,11 @@ struct ConnectionStatusChip: View {
         if let since = model.countsFrom {
             TimelineView(CountSchedule(since: since)) { _ in
                 chip(model.at(now: DeviceLink.uptime()))
+            }
+        } else if let waited, ConnectingClock.spins(model) {
+            // AC-31: after 30 s of spinning the chip says why; the clock runs only while it spins.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                chip(model.stalled(path: hintPath ?? model.path, waited: waited()))
             }
         } else {
             chip(model)
@@ -46,7 +55,7 @@ struct ConnectionStatusChip: View {
         }
         .buttonStyle(.plain)
         .animation(reduceMotion ? nil : TTAnimation.normal, value: model.kind)
-        .help("Connection Health")
+        .help(model.reason.map { "\($0) — click for Connection Health" } ?? "Connection Health")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ConnectionChipModel.accessibilityLabel)
         .accessibilityValue(model.accessibilityValue)

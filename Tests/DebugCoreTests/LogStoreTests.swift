@@ -352,4 +352,20 @@ final class LogStoreTests: XCTestCase {
         XCTAssertEqual(e2.response.content.encoding, "base64")
         XCTAssertEqual(Data(base64Encoded: e2.response.content.text), Data([0xFF, 0xFE, 0x00]))
     }
+
+    /// MEDIUM #4: every connection is defensive; a read-only one (an imported archive) cannot write.
+    func testConnectionsAreDefensive() throws {
+        let path = dir.appendingPathComponent("defensive.sqlite").path
+        let rw = try SQLiteDB(path: path)
+        XCTAssertEqual(try rw.int("PRAGMA trusted_schema"), 0)
+        XCTAssertEqual(try rw.int("PRAGMA cell_size_check"), 1)
+        XCTAssertEqual(try rw.int("PRAGMA query_only"), 0)
+        try rw.exec("CREATE TABLE t (x INTEGER)")
+        rw.close()
+
+        let ro = try SQLiteDB(path: path, readOnly: true)
+        XCTAssertEqual(try ro.int("PRAGMA query_only"), 1)
+        XCTAssertEqual(try ro.int("PRAGMA trusted_schema"), 0)
+        XCTAssertThrowsError(try ro.exec("INSERT INTO t VALUES (1)"))
+    }
 }

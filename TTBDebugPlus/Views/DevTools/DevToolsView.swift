@@ -11,7 +11,8 @@ import SwiftUI
 struct DevToolsView: View {
     @Environment(AppState.self) var appState
     @State private var selectedTool: DevTool? = nil
-    @State private var viewModel = JSONEditorViewModel()
+    /// Owned by the App so the tab keeps its filters, selection and scroll state when you switch away.
+    @Environment(JSONEditorViewModel.self) private var viewModel
     @State private var selectedJsonTool: JSONTool = .editor
     @State private var hoveredJsonTool: JSONTool? = nil
 
@@ -64,6 +65,7 @@ struct DevToolsView: View {
         .frame(minWidth: 600, minHeight: 400)
         .onAppear {
             restoreDevToolsState()
+            openMenuIfRequested()
             loadPayloadIfNeeded()
             openRequestedToolIfNeeded()
         }
@@ -77,8 +79,7 @@ struct DevToolsView: View {
             loadPayloadIfNeeded()
         }
         .onChange(of: appState.devToolsMenuRequestID) { _, _ in
-            selectedTool = nil
-            selectedJsonTool = .editor
+            openMenuIfRequested()
         }
         .onChange(of: appState.devToolsToolRequestID) { _, _ in
             openRequestedToolIfNeeded()
@@ -249,6 +250,8 @@ struct DevToolsView: View {
                 .frame(width: 1, height: TTIcon.xxxl)
                 .padding(.horizontal, TTSpacing.xxs)
             
+            // Scrolls sideways when the window is too narrow for every tool tab.
+            ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: TTSpacing.xxxs) {
                 ForEach(DevTool.allCases) { tool in
                     Button(action: {
@@ -282,6 +285,8 @@ struct DevToolsView: View {
                     .help(tool.isAvailable ? tool.rawValue : "\(tool.rawValue) — Coming Soon")
                 }
             }
+            }
+            .layoutPriority(-1)
 
             Spacer()
 
@@ -428,6 +433,13 @@ struct DevToolsView: View {
         }
     }
     
+    private func openMenuIfRequested() {
+        guard appState.pendingDevToolsMenu else { return }
+        selectedTool = nil
+        selectedJsonTool = .editor
+        appState.pendingDevToolsMenu = false
+    }
+
     private func openRequestedToolIfNeeded() {
         guard let tool = appState.requestedDevTool else { return }
         selectedTool = tool.isAvailable ? tool : nil
@@ -461,6 +473,8 @@ struct DevToolsView: View {
 
 #Preview {
     DevToolsView()
+        .environment(JSONEditorViewModel())
+        .environment(LocalhostServersViewModel())
         .environment(AppState())
         .frame(width: 1100, height: 700)
         .preferredColorScheme(.dark)

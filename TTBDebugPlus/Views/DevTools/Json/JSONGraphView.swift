@@ -16,6 +16,8 @@ struct JSONGraphView: View {
     @State private var scale: CGFloat = 1.0
     @State private var offset: CGSize = .zero
     @State private var dragOffset: CGSize = .zero
+    /// Scale when the current pinch began. The gesture's value is relative to that, not to the last frame.
+    @State private var magnifyBase: CGFloat?
     @State private var collapsedNodeIds: Set<String> = []
     @State private var selectedNodeId: String? = nil
     @State private var hoveredNodeId: String? = nil
@@ -71,6 +73,9 @@ struct JSONGraphView: View {
                 width: offset.width + dragOffset.width,
                 height: offset.height + dragOffset.height
             )
+            let shown = visibleNodes
+            let shownIds = Set(shown.map(\.id))
+            let viewport = CGRect(origin: .zero, size: geometry.size).insetBy(dx: -200, dy: -200)
             
             ZStack(alignment: .topLeading) {
                 // Grid pattern background
@@ -79,12 +84,13 @@ struct JSONGraphView: View {
                 
                 // Edge lines (drawn first, behind nodes)
                 Canvas { context, _ in
-                    drawEdges(context: context, offset: totalOffset)
+                    drawEdges(context: context, offset: totalOffset, shownIds: shownIds)
                 }
                 .allowsHitTesting(false)
                 
                 // Nodes
-                ForEach(visibleNodes) { node in
+                // Only nodes on or near the screen get a view; large documents have thousands.
+                ForEach(shown.filter { screenRect(of: $0, offset: totalOffset).intersects(viewport) }) { node in
                     graphNodeView(node)
                         .position(
                             x: (node.position.x + node.size.width / 2) * scale + totalOffset.width,
@@ -109,10 +115,12 @@ struct JSONGraphView: View {
             .gesture(
                 MagnificationGesture()
                     .onChanged { value in
-                        let newScale = scale * value
-                        scale = max(minScale, min(maxScale, newScale))
+                        let base = magnifyBase ?? scale
+                        if magnifyBase == nil { magnifyBase = scale }
+                        scale = max(minScale, min(maxScale, base * value))
                     }
                     .onEnded { _ in
+                        magnifyBase = nil
                         saveViewportState()
                     }
             )
@@ -272,13 +280,22 @@ struct JSONGraphView: View {
     }
     
     // MARK: - Edge Drawing
-    private func drawEdges(context: GraphicsContext, offset: CGSize) {
+    private func screenRect(of node: GraphNode, offset: CGSize) -> CGRect {
+        CGRect(
+            x: node.position.x * scale + offset.width,
+            y: node.position.y * scale + offset.height,
+            width: node.size.width * scale,
+            height: node.size.height * scale
+        )
+    }
+
+    private func drawEdges(context: GraphicsContext, offset: CGSize, shownIds: Set<String>) {
+        let byId = Dictionary(layout.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for edge in layout.edges {
-            guard let fromNode = layout.nodes.first(where: { $0.id == edge.fromId }),
-                  let toNode = layout.nodes.first(where: { $0.id == edge.toId }) else { continue }
-            
-            // Skip edges from collapsed nodes
-            if collapsedNodeIds.contains(edge.fromId) { continue }
+            // An edge is drawn only when both ends are shown (a collapsed node hides its subtree).
+            guard shownIds.contains(edge.fromId), shownIds.contains(edge.toId),
+                  let fromNode = byId[edge.fromId],
+                  let toNode = byId[edge.toId] else { continue }
             
             let fromPoint = CGPoint(
                 x: (fromNode.position.x + fromNode.size.width / 2) * scale + offset.width,
@@ -322,19 +339,17 @@ struct JSONGraphView: View {
     
     // MARK: - Visible Nodes (filtered by collapse state)
     private var visibleNodes: [GraphNode] {
+        guard !collapsedNodeIds.isEmpty else { return layout.nodes }
+        let byId = Dictionary(layout.nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var hidden = Set<String>()
-        for collapsedId in collapsedNodeIds {
-            collectDescendants(collapsedId, hidden: &hidden)
+        var stack: [String] = Array(collapsedNodeIds)
+        while let id = stack.popLast() {
+            guard let node = byId[id] else { continue }
+            for childId in node.childIds where hidden.insert(childId).inserted {
+                stack.append(childId)
+            }
         }
         return layout.nodes.filter { !hidden.contains($0.id) }
-    }
-    
-    private func collectDescendants(_ nodeId: String, hidden: inout Set<String>) {
-        guard let node = layout.nodes.first(where: { $0.id == nodeId }) else { return }
-        for childId in node.childIds {
-            hidden.insert(childId)
-            collectDescendants(childId, hidden: &hidden)
-        }
     }
     
     // MARK: - Graph Toolbar

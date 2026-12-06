@@ -10,9 +10,10 @@ import SwiftUI
 
 struct DeviceView: View {
     @Environment(DeviceDataStore.self) var dataStore
-    @State private var captureVM = ScreenCaptureViewModel()
+    @Environment(AppState.self) private var appState
+    /// Owned by the App (environment) so the gallery survives tab switches.
+    @Bindable var captureVM: ScreenCaptureViewModel
     
-    @State private var darkModeOverride = true
     @State private var showGallery = true
     @State private var showDeleteConfirm = false
     @State private var deleteTarget: DeleteTarget = .single(nil)
@@ -44,35 +45,19 @@ struct DeviceView: View {
     
     var body: some View {
         Group {
-            if let device = dataStore.selectedDevice,
-               device.isOnline {
+            // An offline device keeps its screenshots and gallery; only capture is disabled.
+            if let device = dataStore.selectedDevice {
                 connectedContent(device: device)
             } else {
                 ConnectionHealthView()
             }
         }
         .background(Color.ttBackground)
-        .onChange(of: dataStore.selectedDevice?.latestScreenshot?.timestamp) { _, newVal in
-            if let _ = newVal, let screenshot = dataStore.selectedDevice?.latestScreenshot {
-                captureVM.handleScreenshotReceived(screenshot)
-            }
-        }
         .onChange(of: dataStore.selectedDeviceId) { _, _ in
-            // Device switch / disconnect — stop recording and avoid cross-device frames
-            captureVM.handleDeviceContextLost()
+            // Recording stop / context loss is handled in ContentView; here only local state.
             quickAnnotations.removeAll()
             quickRedoStack.removeAll()
             quickDragPoints.removeAll()
-        }
-        .onChange(of: dataStore.uiNow) { _, _ in
-            // Soft offline: stop recording when selected device ages out
-            if captureVM.isRecording,
-               dataStore.selectedDevice?.isOnline != true {
-                captureVM.handleDeviceContextLost()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .captureScreenshot)) { _ in
-            captureVM.requestCapture(from: dataStore)
         }
         // Clear ALL annotations when switching screenshots so they never leak
         // onto a different image on copy/save/share.
@@ -169,6 +154,21 @@ struct DeviceView: View {
             compactHeader(device: device)
             
             Divider().background(Color.ttBorder.opacity(0.3))
+
+            if !device.isOnline {
+                TTBanner(
+                    kind: .warning,
+                    message: device.isImported
+                        ? "This is an opened session archive. You can browse its screenshots, but not capture new ones."
+                        : "\(device.displayName) is offline. Screenshots taken earlier stay here. Capture works again when it reconnects.",
+                    trailing: device.isImported ? nil : AnyView(
+                        Button("Connection Health") { appState.selectedTab = .connectionHealth }
+                            .buttonStyle(.ttGhost)
+                    )
+                )
+                .padding(.horizontal, TTSpacing.lg)
+                .padding(.vertical, TTSpacing.sm)
+            }
             
             // Main content
             HSplitView {
@@ -248,6 +248,8 @@ struct DeviceView: View {
     }
     
     // MARK: - Capture Toolbar
+    private var selectedDeviceOnline: Bool { dataStore.selectedDevice?.isOnline == true }
+
     @State private var showCopiedFeedback: Bool = false
     
     private var captureToolbar: some View {
@@ -265,8 +267,8 @@ struct DeviceView: View {
                     }
                 }
                 .buttonStyle(.ttGhost)
-                .disabled(captureVM.isCapturing)
-                .help("Capture screenshot (Space)")
+                .disabled(captureVM.isCapturing || !selectedDeviceOnline)
+                .help(selectedDeviceOnline ? "Capture screenshot (Space)" : "The device is offline")
                 .accessibilityLabel("Capture Screenshot")
                 
                 // Record toggle
@@ -276,6 +278,7 @@ struct DeviceView: View {
                         .foregroundColor(captureVM.isRecording ? .ttError : .ttTextPrimary)
                 }
                 .buttonStyle(.ttGhost)
+                .disabled(!captureVM.isRecording && !selectedDeviceOnline)
                 .help(captureVM.isRecording ? "Stop recording" : "Start recording")
                 .accessibilityLabel(captureVM.isRecording ? "Stop Recording" : "Start Recording")
                 
@@ -570,11 +573,8 @@ struct DeviceView: View {
                         )
                 )
                 
-                // Appearance toggle
+                // Appearance (sent to the device; the Mac does not know its current setting)
                 appearanceRow
-                
-                // Coming soon
-                comingSoonSection
             }
             .padding(TTSpacing.chromeInsetH)
         }
@@ -910,6 +910,8 @@ struct DeviceView: View {
                             .font(.ttIcon(TTIcon.xxl))
                             .foregroundColor(.ttPrimary)
                     }
+                    .help("Add text")
+                    .accessibilityLabel("Add text")
                     .buttonStyle(.plain)
                     
                     Button(action: {
@@ -1201,27 +1203,31 @@ struct DeviceView: View {
     }
     
     // MARK: - Appearance
+    /// The device does not report its appearance, so these are two commands, not a toggle
+    /// that would guess the current state.
     private var appearanceRow: some View {
         HStack(spacing: TTSpacing.sm) {
-            Image(systemName: darkModeOverride ? "moon.fill" : "sun.max.fill")
+            Image(systemName: "circle.lefthalf.filled")
                 .font(.ttIcon(TTIcon.lg))
-                .foregroundColor(darkModeOverride ? .ttPrimary : .ttWarning)
+                .foregroundColor(.ttTextSecondary)
                 .frame(width: 20)
-            Text("Dark Mode")
+                .accessibilityHidden(true)
+            Text("Device appearance")
                 .font(TTFont.labelSmall)
                 .foregroundColor(.ttTextPrimary)
             Spacer()
-            Toggle("", isOn: Binding(
-                get: { darkModeOverride },
-                set: { newValue in
-                    darkModeOverride = newValue
-                    dataStore.setAppearance(newValue ? "dark" : "light")
-                }
-            ))
-            .toggleStyle(.switch)
-            .tint(.ttPrimary)
-            .controlSize(.small)
+            Button { dataStore.setAppearance("light") } label: {
+                Label("Light", systemImage: "sun.max.fill")
+            }
+            .help("Switch the app on the device to Light appearance")
+            Button { dataStore.setAppearance("dark") } label: {
+                Label("Dark", systemImage: "moon.fill")
+            }
+            .help("Switch the app on the device to Dark appearance")
         }
+        .buttonStyle(.ttGhost)
+        .controlSize(.small)
+        .disabled(!selectedDeviceOnline || dataStore.selectedDevice?.isImported == true)
         .padding(.horizontal, TTSpacing.md)
         .padding(.vertical, TTSpacing.sm)
         .background(
@@ -1230,28 +1236,7 @@ struct DeviceView: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.ttBorder.opacity(0.3), lineWidth: 1))
         )
     }
-    
-    // MARK: - Coming Soon
-    private var comingSoonSection: some View {
-        VStack(alignment: .leading, spacing: TTSpacing.xxs) {
-            ForEach([("rocket.fill", "App Lifecycle"), ("accessibility", "Accessibility"), ("hand.tap.fill", "Touch Overlay")], id: \.1) { icon, title in
-                HStack(spacing: TTSpacing.xs) {
-                    Image(systemName: icon).font(.ttIcon(TTIcon.sm)).foregroundColor(.ttTextTertiary).frame(width: 18)
-                    Text(title).font(TTFont.labelSmall).foregroundColor(.ttTextTertiary)
-                    Spacer()
-                    StatusBadge(text: "SOON", color: .ttTextTertiary, style: .outlined)
-                }
-                .opacity(0.4)
-            }
-        }
-        .padding(.horizontal, TTSpacing.md)
-        .padding(.vertical, TTSpacing.sm)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.ttSurface.opacity(0.3))
-        )
-    }
-    
+
     // MARK: - Right Gallery Panel
     private var rightGalleryPanel: some View {
         VStack(spacing: 0) {
@@ -1507,6 +1492,8 @@ struct DeviceView: View {
                     Button(action: { deleteTarget = .selected; showDeleteConfirm = true }) {
                         Image(systemName: "trash").font(.ttIcon(TTIcon.sm)).foregroundColor(.ttError)
                     }
+                    .help("Delete selected screenshots")
+                    .accessibilityLabel("Delete selected screenshots")
                     .buttonStyle(.ttGhost)
                 } else { Spacer() }
             } else {
@@ -1523,6 +1510,8 @@ struct DeviceView: View {
                 } label: {
                     Image(systemName: "ellipsis.circle").font(.ttIcon(TTIcon.lg)).foregroundColor(.ttTextTertiary)
                 }
+                .help("More actions")
+                .accessibilityLabel("More actions")
                 .menuStyle(.borderlessButton)
                 .frame(width: 24)
             }
@@ -1557,7 +1546,7 @@ struct DeviceView: View {
 }
 
 #Preview {
-    DeviceView()
+    DeviceView(captureVM: ScreenCaptureViewModel())
         .environment(DeviceDataStore())
         .frame(width: 1000, height: 800)
         .preferredColorScheme(.dark)

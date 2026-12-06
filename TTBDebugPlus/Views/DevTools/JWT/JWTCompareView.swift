@@ -107,6 +107,8 @@ struct JWTCompareView: View {
                 Button { binding.wrappedValue = "" } label: {
                     Image(systemName: "xmark.circle").font(TTFont.bodyMedium).foregroundColor(.ttTextTertiary)
                 }
+                .help("Clear")
+                .accessibilityLabel("Clear")
                 .buttonStyle(.plain)
                 .disabled(binding.wrappedValue.isEmpty)
             }

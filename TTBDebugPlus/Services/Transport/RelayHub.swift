@@ -259,11 +259,9 @@ final class RelayHub: @unchecked Sendable {
                            link: .relay, key: nil, sign: false)
     }
 
-    /// §8: only `ws` / `wss` relay URLs.
-    static func isRelayURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), url.host?.isEmpty == false else { return false }
-        return scheme == "ws" || scheme == "wss"
-    }
+    /// §8: `wss://` anywhere, `ws://` only on loopback / a private network
+    /// (`SessionCrypto.isAllowedRelay`, the same rule the SDK applies).
+    static func isRelayURL(_ url: URL) -> Bool { SessionCrypto.isAllowedRelay(url) }
 
     static func isRoom(_ room: String) -> Bool {
         room.utf8.count == 32 && room.utf8.allSatisfy { (0x30 ... 0x39).contains($0) || (0x61 ... 0x66).contains($0) }

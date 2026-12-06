@@ -52,6 +52,66 @@ final class InMemoryPairingStore: PairingStore, @unchecked Sendable {
     func aliases(of deviceId: UUID) -> [String] { lock.withLock { aliases.filter { $0.value == deviceId }.map(\.key) } }
 }
 
+// MARK: - File (Debug builds only)
+
+/// Debug builds only: the same data as the Keychain store, in one JSON file with mode 0600
+/// under Application Support. An ad-hoc signed Debug build changes code identity on every
+/// rebuild, so the login keychain would prompt at each launch. Release never uses this.
+final class FilePairingStore: PairingStore, @unchecked Sendable {
+    private struct Snapshot: Codable {
+        var macId: UUID
+        var secrets: [UUID: Data] = [:]
+        var aliases: [String: UUID] = [:]
+    }
+
+    static var defaultURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("TTBDebugPlus/debug-pairing.json")
+    }
+
+    let url: URL
+    let macId: UUID
+    private let lock = NSLock()
+    private var snapshot: Snapshot
+
+    init(url: URL = FilePairingStore.defaultURL) throws {
+        self.url = url
+        if let data = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(Snapshot.self, from: data) {
+            snapshot = s
+        } else {
+            snapshot = Snapshot(macId: UUID())
+        }
+        macId = snapshot.macId
+        try Self.write(snapshot, to: url)
+    }
+
+    func secret(for deviceId: UUID) -> Data? { lock.withLock { snapshot.secrets[deviceId] } }
+    func save(secret: Data, for deviceId: UUID) { mutate { $0.secrets[deviceId] = secret } }
+    func removeSecret(for deviceId: UUID) { mutate { $0.secrets.removeValue(forKey: deviceId) } }
+    var pairedDeviceIds: Set<UUID> { lock.withLock { Set(snapshot.secrets.keys) } }
+    func deviceId(forAlias alias: String) -> UUID? { lock.withLock { snapshot.aliases[alias] } }
+    func setAlias(_ alias: String, deviceId: UUID) { mutate { $0.aliases[alias] = deviceId } }
+    func aliases(of deviceId: UUID) -> [String] {
+        lock.withLock { snapshot.aliases.filter { $0.value == deviceId }.map(\.key) }
+    }
+
+    private func mutate(_ change: (inout Snapshot) -> Void) {
+        lock.withLock {
+            let before = snapshot
+            change(&snapshot)
+            guard before.secrets != snapshot.secrets || before.aliases != snapshot.aliases else { return }
+            try? Self.write(snapshot, to: url)
+        }
+    }
+
+    private static func write(_ snapshot: Snapshot, to url: URL) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(snapshot).write(to: url, options: [.atomic])
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+}
+
 // MARK: - Keychain
 
 /// Generic-password items under one service name, in the login keychain. The app is not

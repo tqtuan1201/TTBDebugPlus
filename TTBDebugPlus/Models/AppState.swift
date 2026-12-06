@@ -36,11 +36,16 @@ class AppState {
 
     var requestedDevTool: DevTool? = nil
     var devToolsMenuRequestID = UUID()
+    /// Set by `openDevToolsMenu()` and cleared by DevToolsView once shown. The ID above only
+    /// reaches a DevTools view that is already on screen; this flag also covers the case
+    /// where the request switches tabs and the view is created fresh.
+    var pendingDevToolsMenu = false
     var devToolsToolRequestID = UUID()
 
     /// Navigate to the Dev Tools menu screen.
     func openDevToolsMenu() {
         requestedDevTool = nil
+        pendingDevToolsMenu = true
         devToolsMenuRequestID = UUID()
         selectedTab = .devtools
     }

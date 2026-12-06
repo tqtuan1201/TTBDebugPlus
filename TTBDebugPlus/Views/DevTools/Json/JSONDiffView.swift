@@ -15,6 +15,8 @@ struct JSONDiffView: View {
     @State private var diffResult: DiffResult?
     @State private var isComputing: Bool = false
     @State private var currentDiffIndex: Int = 0
+    /// Bumped on every Compare; a slower earlier diff that finishes late is dropped.
+    @State private var diffGeneration: Int = 0
     @State private var hoveredSide: DiffSide? = nil
 
     private enum DefaultsKey {
@@ -122,6 +124,8 @@ struct JSONDiffView: View {
                             Image(systemName: "chevron.up")
                                 .font(.ttIcon(TTIcon.sm))
                         }
+                        .help("Previous change")
+                        .accessibilityLabel("Previous change")
                         .buttonStyle(.ttGhost)
                         
                         Text("\(currentDiffIndex + 1)/\(result.stats.total)")
@@ -133,6 +137,8 @@ struct JSONDiffView: View {
                             Image(systemName: "chevron.down")
                                 .font(.ttIcon(TTIcon.sm))
                         }
+                        .help("Next change")
+                        .accessibilityLabel("Next change")
                         .buttonStyle(.ttGhost)
                     }
                 }
@@ -228,6 +234,8 @@ struct JSONDiffView: View {
                                 .font(.ttIcon(TTIcon.xs))
                                 .foregroundColor(.ttTextMuted)
                         }
+                        .help("Clear")
+                        .accessibilityLabel("Clear")
                         .buttonStyle(.plain)
                     }
                 }
@@ -363,16 +371,16 @@ struct JSONDiffView: View {
     }
     
     private func diffNodesList(_ nodes: [DiffNode]) -> some View {
+        let changedNodes = nodes.filter { node in
+            switch node.type {
+            case .unchanged: return false
+            default: return true
+            }
+        }
+        return ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                let changedNodes = nodes.filter { node in
-                    switch node.type {
-                    case .unchanged: return false
-                    default: return true
-                    }
-                }
-                
-                ForEach(changedNodes) { node in
+                ForEach(Array(changedNodes.enumerated()), id: \.element.id) { index, node in
                     HStack(spacing: 0) {
                         // Indent guides
                         ForEach(0..<node.indent, id: \.self) { level in
@@ -453,8 +461,21 @@ struct JSONDiffView: View {
                         Rectangle().fill(Color.ttBorder.opacity(0.06)).frame(height: 1),
                         alignment: .bottom
                     )
+                    // The row the ▲/▼ buttons point at.
+                    .overlay(
+                        Rectangle()
+                            .stroke(index == currentDiffIndex ? Color.ttPrimary.opacity(0.6) : Color.clear, lineWidth: 1)
+                    )
+                    .id(index)
                 }
             }
+        }
+        .onChange(of: currentDiffIndex) { _, newValue in
+            guard !changedNodes.isEmpty else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                proxy.scrollTo(min(newValue, changedNodes.count - 1), anchor: .center)
+            }
+        }
         }
     }
     
@@ -472,12 +493,15 @@ struct JSONDiffView: View {
     private func executeDiff() {
         isComputing = true
         currentDiffIndex = 0
-        
+        diffGeneration += 1
+        let generation = diffGeneration
+
         let left = leftJSON
         let right = rightJSON
         Task.detached(priority: .userInitiated) {
             let result = JSONDiffEngine.diff(left: left, right: right)
             await MainActor.run {
+                guard generation == diffGeneration else { return }
                 diffResult = result
                 isComputing = false
             }

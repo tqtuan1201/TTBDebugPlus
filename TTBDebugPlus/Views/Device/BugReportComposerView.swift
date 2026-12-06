@@ -84,6 +84,8 @@ struct BugReportComposerView: View {
                     .font(TTFont.labelMedium)
                     .foregroundColor(.ttTextTertiary)
             }
+            .help("Close")
+            .accessibilityLabel("Close")
             .buttonStyle(.plain)
             .keyboardShortcut(.escape, modifiers: [])
         }

@@ -13,6 +13,7 @@ struct ContentView: View {
     @Environment(AppState.self) var appState
     @Environment(DeviceDataStore.self) var dataStore
     @Environment(ConnectionViewModel.self) private var connection
+    @Environment(ScreenCaptureViewModel.self) private var captureVM
     @Environment(DesignSystemConfig.self) private var designConfig
     @Environment(\.colorScheme) private var colorScheme
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -31,7 +32,7 @@ struct ContentView: View {
             // MARK: - Main Content Area
             VStack(spacing: 0) {
                 // Top Tab Bar
-                TabBarView()
+                TabBarView(showsBrand: columnVisibility == .detailOnly)
 
                 // Content area based on selected tab
                 mainContentView
@@ -45,16 +46,17 @@ struct ContentView: View {
         .navigationSplitViewStyle(.balanced)
         .background(Color.ttBackground)
         // Empty system titles — they paint black on transparent titlebars.
-        // Custom toolbar label uses explicit design-system white.
+        // The app name lives once, in the sidebar brand header (window.title is
+        // still set for Mission Control / accessibility by AppWindowChrome).
         .navigationTitle("")
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                windowTitleLabel
-            }
             // D1 (AC-29): state + path + reason; hidden until a device is picked.
             ToolbarItem(placement: .primaryAction) {
-                if let chip = connection.chip {
-                    ConnectionStatusChip(model: chip) { appState.selectedTab = .connectionHealth }
+                if let chip = connection.chip, let row = connection.selectedRow {
+                    ConnectionStatusChip(model: chip,
+                                         onOpenHealth: { appState.selectedTab = .connectionHealth },
+                                         waited: { connection.waited(row.id) },
+                                         hintPath: row.path)
                 }
             }
         }
@@ -95,24 +97,25 @@ struct ContentView: View {
         // Shared connection clock — refreshes isOnline / metrics without a private Timer
         .onChange(of: dataStore.uiNow) {
             syncAppStateFromDeviceDataStore()
+            // Soft offline: stop recording when the selected device ages out.
+            if captureVM.isRecording, dataStore.selectedDevice?.isOnline != true {
+                captureVM.handleDeviceContextLost()
+            }
+        }
+        // Screenshots are received here, not in DeviceView, so one taken with ⇧⌘C from
+        // another tab (or the menu bar) still reaches the gallery.
+        .onChange(of: dataStore.selectedDevice?.latestScreenshot?.timestamp) { _, newVal in
+            if newVal != nil, let screenshot = dataStore.selectedDevice?.latestScreenshot {
+                captureVM.handleScreenshotReceived(screenshot)
+            }
+        }
+        .onChange(of: dataStore.selectedDeviceId) { _, _ in
+            // Device switch / disconnect: stop recording, no cross-device frames.
+            captureVM.handleDeviceContextLost()
         }
     }
 
     /// Title + tagline for the window chrome — design-system adaptive tokens.
-    private var windowTitleLabel: some View {
-        VStack(alignment: .leading, spacing: TTSpacing.hairline) {
-            Text(AppBrand.name)
-                .font(TTFont.labelLarge)
-                .foregroundColor(.ttTextPrimary)
-            Text(AppBrand.tagline)
-                .font(TTFont.bodySmall)
-                .foregroundColor(.ttTextSecondary)
-        }
-        .padding(.leading, TTSpacing.xxxs)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(AppBrand.name), \(AppBrand.tagline)")
-    }
-
     @ViewBuilder
     private var mainContentView: some View {
         switch appState.selectedTab {
@@ -121,7 +124,7 @@ struct ContentView: View {
         case .network:
             NetworkView()
         case .device:
-            DeviceView()
+            DeviceView(captureVM: captureVM)
         case .performance:
             PerformanceView()
         case .devtools:
@@ -137,13 +140,15 @@ struct ContentView: View {
 
     /// Sync DeviceDataStore's live data into AppState for views that still use it.
     /// Connection domain remains owned by DeviceDataStore (single source of truth).
+    /// Runs on every clock tick, so it writes a field only when the value changed.
+    /// An Observation write notifies every view that reads the field, even if the value is equal.
     private func syncAppStateFromDeviceDataStore() {
-        appState.hasOnlineDevice = !dataStore.onlineDevices.isEmpty
-        appState.totalEvents = dataStore.totalAPILogs + dataStore.totalConsoleLogs
-        appState.selectedDeviceId = dataStore.selectedDeviceId
+        assignIfChanged(\.hasOnlineDevice, !dataStore.onlineDevices.isEmpty)
+        assignIfChanged(\.totalEvents, dataStore.totalAPILogs + dataStore.totalConsoleLogs)
+        assignIfChanged(\.selectedDeviceId, dataStore.selectedDeviceId)
 
         // Use full deviceId — shortId is display-only (avoids prefix collisions)
-        appState.connectedDevices = dataStore.connectedDevices.map { session in
+        let devices = dataStore.connectedDevices.map { session in
             ConnectedDevice(
                 id: session.id,
                 name: session.displayName,
@@ -154,14 +159,15 @@ struct ContentView: View {
                 isSimulator: session.isSimulator
             )
         }
+        assignIfChanged(\.connectedDevices, devices)
 
-        if let perf = dataStore.selectedDevice?.latestPerformance {
-            appState.memoryUsage = perf.memoryUsedMB
-            appState.cpuUsage = perf.cpuUsage
-        } else {
-            appState.memoryUsage = 0
-            appState.cpuUsage = 0
-        }
+        let perf = dataStore.selectedDevice?.latestPerformance
+        assignIfChanged(\.memoryUsage, perf?.memoryUsedMB ?? 0)
+        assignIfChanged(\.cpuUsage, perf?.cpuUsage ?? 0)
+    }
+
+    private func assignIfChanged<V: Equatable>(_ keyPath: ReferenceWritableKeyPath<AppState, V>, _ value: V) {
+        if appState[keyPath: keyPath] != value { appState[keyPath: keyPath] = value }
     }
 }
 
@@ -169,5 +175,10 @@ struct ContentView: View {
     ContentView()
         .environment(AppState())
         .environment(DeviceDataStore())
+        .environment(ScreenCaptureViewModel())
+        .environment(ConsoleViewModel())
+        .environment(NetworkViewModel())
+        .environment(JSONEditorViewModel())
+        .environment(LocalhostServersViewModel())
         .frame(width: 1200, height: 800)
 }

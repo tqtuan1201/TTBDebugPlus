@@ -13,6 +13,8 @@ struct PerformanceView: View {
     @Environment(AppState.self) var appState
     @Environment(DeviceDataStore.self) var dataStore
     @State private var viewModel = PerformanceViewModel()
+    /// Below this the FPS card turns amber (one dropped frame in ~12 at 60 Hz).
+    private static let smoothFPS: Double = 55
     
     var body: some View {
         ScrollView {
@@ -24,7 +26,8 @@ struct PerformanceView: View {
                         .foregroundColor(.ttTextPrimary)
                     Spacer()
                     if viewModel.cpuAlert || viewModel.memoryAlert {
-                        StatusBadge(text: "⚠️ ALERT", color: .ttWarning)
+                        StatusBadge(text: "HIGH USAGE", color: .ttWarning)
+                            .help(viewModel.cpuAlert ? "CPU is above the alert threshold" : "Memory is above the alert threshold")
                     }
                 }
                 .padding(.horizontal, TTSpacing.xxl)
@@ -34,25 +37,25 @@ struct PerformanceView: View {
                 HStack(spacing: TTSpacing.lg) {
                     metricCard(
                         title: "CPU USAGE",
-                        value: String(format: "%.1f%%", viewModel.currentCPU),
+                        value: hasSamples ? String(format: "%.1f%%", viewModel.currentCPU) : "—",
                         icon: "cpu",
                         color: viewModel.cpuAlert ? .ttError : .ttPrimary,
                         alert: viewModel.cpuAlert
                     )
                     metricCard(
                         title: "MEMORY",
-                        value: String(format: "%.0f MB", viewModel.currentMemory),
+                        value: hasSamples ? String(format: "%.0f MB", viewModel.currentMemory) : "—",
                         icon: "memorychip",
                         color: viewModel.memoryAlert ? .ttError : .ttSuccess,
                         alert: viewModel.memoryAlert,
-                        subtitle: String(format: "of %.0f MB total", viewModel.totalMemory)
+                        subtitle: viewModel.totalMemory > 0 ? String(format: "of %.0f MB total", viewModel.totalMemory) : nil
                     )
                     if let fps = viewModel.currentFPS {
                         metricCard(
                             title: "FPS",
                             value: String(format: "%.0f", fps),
                             icon: "speedometer",
-                            color: fps >= 55 ? .ttSuccess : .ttWarning
+                            color: fps >= Self.smoothFPS ? .ttSuccess : .ttWarning
                         )
                     } else {
                         metricCard(
@@ -123,8 +126,8 @@ struct PerformanceView: View {
             viewModel.syncMetrics(from: dataStore)
             viewModel.analyzeAPIs(from: dataStore.allAPILogs)
         }
-        .onChange(of: dataStore.totalAPILogs + dataStore.totalConsoleLogs) {
-            viewModel.syncMetrics(from: dataStore)
+        // Console logs do not change the API analytics; only re-run it for new API records.
+        .onChange(of: dataStore.totalAPILogs) {
             viewModel.analyzeAPIs(from: dataStore.allAPILogs)
         }
         .onChange(of: dataStore.totalPerformanceMetrics) {
@@ -141,16 +144,21 @@ struct PerformanceView: View {
         }
     }
     
+    /// Before the first sample arrives, show "—" instead of a misleading 0.
+    private var hasSamples: Bool {
+        !viewModel.cpuHistory.isEmpty || !viewModel.memoryHistory.isEmpty
+    }
+
     // MARK: - Metric Card
     private func metricCard(title: String, value: String, icon: String, color: Color, alert: Bool = false, subtitle: String? = nil) -> some View {
         CardView(title: title) {
             HStack(spacing: TTSpacing.md) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 12)
+                    RoundedRectangle(cornerRadius: TTRadius.lg)
                         .fill(alert ? color.opacity(0.2) : color.opacity(0.12))
-                        .frame(width: 44, height: 44)
+                        .frame(width: TTSpacing.metricIconTile, height: TTSpacing.metricIconTile)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 12)
+                            RoundedRectangle(cornerRadius: TTRadius.lg)
                                 .stroke(alert ? color.opacity(0.45) : Color.clear, lineWidth: 1)
                         )
                     Image(systemName: icon)
@@ -217,7 +225,7 @@ struct PerformanceView: View {
                         .foregroundStyle(Color.ttBorder.opacity(0.3))
                 }
             }
-            .frame(height: 180)
+            .frame(height: TTSpacing.chartHeight)
         }
     }
     
@@ -258,7 +266,7 @@ struct PerformanceView: View {
                         .foregroundStyle(Color.ttBorder.opacity(0.3))
                 }
             }
-            .frame(height: 180)
+            .frame(height: TTSpacing.chartHeight)
         }
     }
     
@@ -296,7 +304,7 @@ struct PerformanceView: View {
                         .foregroundStyle(Color.ttBorder.opacity(0.3))
                 }
             }
-            .frame(height: 150)
+            .frame(height: TTSpacing.chartHeightCompact)
             
             HStack(spacing: TTSpacing.lg) {
                 HStack(spacing: TTSpacing.xxs) {
@@ -315,7 +323,7 @@ struct PerformanceView: View {
     private var apiAnalyticsSection: some View {
         CardView(title: "API ANALYTICS") {
             VStack(spacing: TTSpacing.chromeInsetH) {
-                analyticsRow(label: "Avg Response Time", value: String(format: "%.0fms", viewModel.averageResponseTime), color: viewModel.averageResponseTime > 1000 ? .ttWarning : .ttTextPrimary)
+                analyticsRow(label: "Avg Response Time", value: String(format: "%.0fms", viewModel.averageResponseTime), color: viewModel.averageResponseTime > viewModel.slowAPIThreshold ? .ttWarning : .ttTextPrimary)
                 Divider().background(Color.ttBorder.opacity(0.2))
                 analyticsRow(label: "Slow Requests (>\(Int(viewModel.slowAPIThreshold))ms)", value: "\(viewModel.slowRequestCount)", color: viewModel.slowRequestCount > 0 ? .ttWarning : .ttSuccess)
                 Divider().background(Color.ttBorder.opacity(0.2))

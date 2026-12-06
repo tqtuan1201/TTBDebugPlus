@@ -7,8 +7,10 @@
 //  - The live window (last 5,000 events) lives in RAM and keeps working when the disk cannot be
 //    written (EC-6): `health` turns `.failing`, the UI shows a banner, the link is untouched.
 //  - Reads: keyset pages on `rowid`, full-text search (FTS5, diacritics folded) or `LIKE`.
-//  - Retention runs once, when the store opens (no timer): sessions older than 30 days, then
-//    the oldest sessions while the data is over 2 GB, down to 1.8 GB; VACUUM when > 20% went.
+//  - Retention runs when the store opens, then again after every `retentionEveryRows` events
+//    written (no timer, so an app left running for weeks still holds the cap): sessions older
+//    than 30 days, then the oldest sessions while the data is over 2 GB, down to 1.8 GB;
+//    VACUUM when > 20% went.
 //  - `.ttbsession` = a SQLite file with exactly one session (ATTACH + INSERT SELECT); opened
 //    read-only on import with `openArchive`.
 //
@@ -29,6 +31,8 @@ final class LogStore: @unchecked Sendable {
         var maxBytes: Int64 = 2 * 1_073_741_824
         var targetBytes: Int64 = Int64(1.8 * 1_073_741_824)
         var vacuumFraction = 0.2
+        /// Retention runs again after this many events were written (review LOW #7).
+        var retentionEveryRows = 200_000
         /// false forces the `LIKE` search path (tests; SQLite builds without FTS5).
         var allowFTS = true
         var now: @Sendable () -> Date = { Date() }
@@ -100,14 +104,30 @@ final class LogStore: @unchecked Sendable {
     var onHealthChange: ((Health) -> Void)?
 
     private var db: SQLiteDB?
-    private var fts = false
-    private var _health: Health = .ok
+    /// Status the UI may read from any thread without waiting on `queue` (MEDIUM #3).
+    /// Written on `queue` (or in init), read under `statusLock`.
+    private let statusLock = NSLock()
+    private var _fts = false
+    private var _healthValue: Health = .ok
+    private var _droppedValue = 0
+    private var fts: Bool {
+        get { statusLock.lock(); defer { statusLock.unlock() }; return _fts }
+        set { statusLock.lock(); _fts = newValue; statusLock.unlock() }
+    }
+    private var _health: Health {
+        get { statusLock.lock(); defer { statusLock.unlock() }; return _healthValue }
+        set { statusLock.lock(); _healthValue = newValue; statusLock.unlock() }
+    }
+    private var _dropped: Int {
+        get { statusLock.lock(); defer { statusLock.unlock() }; return _droppedValue }
+        set { statusLock.lock(); _droppedValue = newValue; statusLock.unlock() }
+    }
     private var pending: [Op] = []
     private var pendingEvents = 0
     private var flushScheduled = false
     private var live: [Event] = []
     private var knownSessions: Set<UUID> = []
-    private var _dropped = 0
+    private var rowsSinceRetention = 0
     private var _retention: RetentionReport?
     private var insertEvent: SQLiteStatement?
 
@@ -124,8 +144,10 @@ final class LogStore: @unchecked Sendable {
     /// opened reports `.failing` and keeps the live window only.
     init(config: Config = Config()) {
         self.config = config
-        queue.sync {
-            openLocked()
+        queue.sync { openLocked() }
+        // Retention can take a while on a big store: run it after init returns (MEDIUM #3).
+        // `queue` is serial, so every later read or write still sees the cleaned store.
+        queue.async { [self] in
             if db != nil, !config.readOnly { _retention = retentionLocked() }
         }
     }
@@ -180,11 +202,11 @@ final class LogStore: @unchecked Sendable {
 
     // MARK: State
 
-    var health: Health { queue.sync { _health } }
-    var hasFTS: Bool { queue.sync { fts } }
+    var health: Health { _health }
+    var hasFTS: Bool { fts }
     /// Events that reached the live window but could not be written.
-    var droppedWrites: Int { queue.sync { _dropped } }
-    /// What retention did when the store opened.
+    var droppedWrites: Int { _dropped }
+    /// What retention did when the store opened (waits for it; tests and tools only).
     var lastRetention: RetentionReport? { queue.sync { _retention } }
 
     private func setHealth(_ h: Health) {
@@ -261,6 +283,7 @@ final class LogStore: @unchecked Sendable {
         if db == nil, !config.readOnly { openLocked() } // the disk may have room again
         guard let db else {
             _dropped += events
+            forgetSessions(in: ops)
             return
         }
         do {
@@ -268,9 +291,27 @@ final class LogStore: @unchecked Sendable {
                 for op in ops { try write(op, db) }
             }
             setHealth(.ok)
+            rowsSinceRetention += events
+            if rowsSinceRetention >= config.retentionEveryRows {
+                rowsSinceRetention = 0
+                _retention = retentionLocked()
+            }
         } catch {
             _dropped += events
+            forgetSessions(in: ops)
             setHealth(.failing("\(error)"))
+        }
+    }
+
+    /// A batch that was not written also lost its session rows: forget those ids so the next
+    /// event of the session writes the row again (review LOW #8).
+    private func forgetSessions(in ops: [Op]) {
+        for op in ops {
+            switch op {
+            case .upsertSession(let s): knownSessions.remove(s.id)
+            case .ensureSession(let id, _, _): knownSessions.remove(id)
+            case .endSession, .event: break
+            }
         }
     }
 
@@ -349,7 +390,7 @@ final class LogStore: @unchecked Sendable {
     func search(_ text: String, sessionId: UUID? = nil, before: Int64? = nil, limit: Int = 200) -> [Event] {
         var clauses: [String] = []
         var args: [SQLiteValue] = []
-        let useFTS = queue.sync { fts }
+        let useFTS = fts
         if useFTS {
             guard let q = LogStoreSchema.ftsQuery(text) else { return [] }
             clauses.append("rowid IN (SELECT rowid FROM events_fts WHERE events_fts MATCH ?)")

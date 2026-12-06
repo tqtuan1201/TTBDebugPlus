@@ -126,6 +126,43 @@ final class PairingQRTests: XCTestCase {
         XCTAssertEqual(Set(hints).count, 5, "a reason that fits the path")
     }
 
+    /// §8 relay policy: wss anywhere, ws only on loopback / a private network (same rule on the SDK).
+    func testRelayURLPolicy() {
+        let ok = ["wss://relay.example.com:443", "wss://8.8.8.8", "ws://127.0.0.1:51820", "ws://localhost:1",
+                  "ws://192.168.1.20:51820", "ws://10.0.0.5", "ws://172.20.1.1", "ws://169.254.3.4",
+                  "ws://100.100.1.1", "ws://mac-mini.local:51820", "ws://[::1]:51820", "ws://[fd12::1]:1",
+                  "ws://[fe80::1]:1"]
+        let bad = ["ws://relay.example.com:51820", "ws://8.8.8.8", "ws://172.32.0.1", "ws://192.169.0.1",
+                   "ws://[2001:db8::1]:1", "http://192.168.1.2", "wss://", "ws://local", "ws://10.0.0"]
+        for s in ok { XCTAssertTrue(SessionCrypto.isAllowedRelay(URL(string: s)!), s) }
+        for s in bad { XCTAssertFalse(URL(string: s).map(SessionCrypto.isAllowedRelay) ?? false, s) }
+        XCTAssertTrue(RelayHub.isRelayURL(URL(string: "ws://192.168.0.2:1")!))
+        XCTAssertFalse(RelayHub.isRelayURL(URL(string: "ws://example.com:1")!))
+    }
+
+    /// AC-31: the toolbar chip and the picker row stop spinning silently after 30 s.
+    func testStalledChipSaysWhyAfterThirtySeconds() {
+        let reconnecting = ConnectionChipModel.make(liveness: .reconnecting(for: 4), activePath: nil, now: 0)
+        XCTAssertEqual(reconnecting.stalled(path: .usb, waited: 29), reconnecting, "still trying, still spinning")
+        XCTAssertEqual(reconnecting.stalled(path: .usb, waited: nil), reconnecting)
+
+        let stalled = reconnecting.stalled(path: .usb, waited: 45)
+        XCTAssertEqual(stalled.tone, .warning)
+        XCTAssertNotEqual(stalled.glyph, .spinner)
+        XCTAssertEqual(stalled.detail, "No answer · \(ConnectionFormat.short(45))")
+        XCTAssertEqual(stalled.reason, ConnectingClock.hint(path: .usb, waited: 45))
+        XCTAssertTrue(stalled.accessibilityValue.contains(stalled.reason!))
+
+        let firstDial = ConnectionChipModel.make(liveness: nil, activePath: .lan, now: 0)
+        XCTAssertEqual(firstDial.stalled(path: .lan, waited: 30).reason, ConnectingClock.hint(path: .lan, waited: 30))
+
+        let live = ConnectionChipModel.make(liveness: .live(link: .usb), activePath: .usb, now: 0)
+        XCTAssertEqual(live.stalled(path: .usb, waited: 300), live, "only a spinning chip can stall")
+        let gone = ConnectionChipModel.make(liveness: .disconnected(.cableUnplugged), activePath: nil, now: 0)
+        XCTAssertEqual(gone.stalled(path: .usb, waited: 300), gone)
+        XCTAssertEqual(gone.detail, DisconnectReason.cableUnplugged.displayTitle, "a failure already says why")
+    }
+
     // MARK: Connection Health banners (§3.4)
 
     private func snap(_ id: UUID, _ liveness: LivenessState?, path: TransportPath, paired: Bool) -> DeviceDirectory.Snapshot {

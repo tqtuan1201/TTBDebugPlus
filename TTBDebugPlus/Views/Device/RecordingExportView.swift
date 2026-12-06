@@ -184,6 +184,8 @@ struct RecordingExportView: View {
                             .font(TTFont.labelMedium)
                             .frame(width: 24, height: 24)
                     }
+                    .help("Previous frame")
+                    .accessibilityLabel("Previous frame")
                     .buttonStyle(.ttGhost)
                     .disabled(currentFrameIndex <= 0)
                     
@@ -202,6 +204,8 @@ struct RecordingExportView: View {
                             .font(TTFont.labelMedium)
                             .frame(width: 24, height: 24)
                     }
+                    .help("Next frame")
+                    .accessibilityLabel("Next frame")
                     .buttonStyle(.ttGhost)
                     .disabled(currentFrameIndex >= frameCount - 1)
                 }

@@ -57,6 +57,25 @@ final class ResumeTrackerTests: XCTestCase {
         XCTAssertEqual(t.accept(type: .consoleLog, seq: 3), .accept)
     }
 
+    /// Review LOW #9: a connection that drops mid chunked record must not ack its first pieces,
+    /// or the device never resends them and the record is lost.
+    func testHalfReceivedChunkedRecordIsAskedForAgain() {
+        var t = ResumeTracker()
+        _ = t.beginSession(ack(s1))
+        XCTAssertEqual(t.accept(type: .consoleLog, seq: 1), .accept)
+        let before = t.currentLastSeq
+        XCTAssertEqual(t.accept(type: .apiLog, seq: 2), .accept) // piece 1 of 2
+        t.holdForChunk(before: before)
+        XCTAssertEqual(t.currentLastSeq, 1, "ack stays below an incomplete record")
+        t.settleChunkHold() // connection closed here
+        let r = t.beginSession(ack(s1))
+        XCTAssertEqual(r.lastSeqReceived, 1)
+        XCTAssertEqual(t.accept(type: .apiLog, seq: 2), .accept, "the first piece comes again")
+        t.releaseChunkHold()
+        XCTAssertEqual(t.accept(type: .apiLog, seq: 3), .accept)
+        XCTAssertEqual(t.currentLastSeq, 3)
+    }
+
     /// EC-12: a new sessionId (app restarted) closes the old one; `prev` reports what Mac had of it.
     func testNewSessionIdClosesOld() {
         var t = ResumeTracker()

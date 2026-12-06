@@ -14,14 +14,18 @@ import SwiftUI
 struct TabBarView: View {
     @Environment(AppState.self) var appState
     @Environment(DeviceDataStore.self) var dataStore
+    /// The sidebar header already shows the name and version. Repeat them here only while
+    /// the sidebar is hidden, so the app name appears once on screen.
+    var showsBrand: Bool = false
 
     var body: some View {
         HStack(spacing: 0) {
-            // App title (detail pane) — white via design token
-            Text(AppBrand.name)
-                .font(TTFont.heading3)
-                .foregroundColor(.ttTextPrimary)
-                .padding(.leading, TTSpacing.tabTitleLeading)
+            if showsBrand {
+                Text(AppBrand.name)
+                    .font(TTFont.heading3)
+                    .foregroundColor(.ttTextPrimary)
+                    .padding(.leading, TTSpacing.tabTitleLeading)
+            }
 
             // Tab Items (excluding Guide — sidebar-only)
             HStack(spacing: 0) {
@@ -45,8 +49,9 @@ struct TabBarView: View {
 
             Spacer()
 
-            // Toolbar Actions
-            toolbarActions
+            if showsBrand {
+                toolbarActions
+            }
         }
         .padding(.vertical, TTSpacing.chromeInsetV)
         .background(Color.ttBackground)
@@ -55,9 +60,7 @@ struct TabBarView: View {
 
     private var toolbarActions: some View {
         HStack(spacing: TTSpacing.sm) {
-            // Dynamic version badge
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-            Text("v\(version)")
+            Text(AppBrand.versionLabel)
                 .font(TTFont.codeSmall)
                 .foregroundColor(.ttTextTertiary)
                 .padding(.horizontal, TTSpacing.badgePaddingH)

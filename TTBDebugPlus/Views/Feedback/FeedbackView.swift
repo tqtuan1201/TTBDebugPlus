@@ -181,6 +181,8 @@ struct FeedbackView: View {
                                         .foregroundColor(.ttTextPrimary)
                                         .shadow(radius: 2)
                                 }
+                                .help("Remove screenshot")
+                                .accessibilityLabel("Remove screenshot")
                                 .buttonStyle(.plain)
                                 .offset(x: 4, y: -4)
                             }

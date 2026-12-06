@@ -25,6 +25,7 @@ struct DevicePickerView: View {
                 ForEach(connection.rows) { row in
                     DevicePickerRowView(
                         row: row,
+                        waited: { connection.waited(row.id) },
                         isSelected: row.id == connection.selectedDeviceId,
                         dimmed: connection.untrustedUSBCount > 0 && row.path == .usb && row.chip.kind != .live,
                         onSelect: { connection.selectedDeviceId = row.id },
@@ -91,6 +92,8 @@ struct DevicePickerView: View {
 
 struct DevicePickerRowView: View {
     let row: DevicePickerRow
+    /// AC-31: seconds this row has spun; nil when it does not.
+    var waited: (() -> TimeInterval?)? = nil
     let isSelected: Bool
     var dimmed: Bool = false
     var onSelect: () -> Void
@@ -155,9 +158,14 @@ struct DevicePickerRowView: View {
                 .disabled(onPair == nil)
         } else {
             VStack(alignment: .trailing, spacing: TTSpacing.xxxs) {
-                TTStatusPill(text: row.chip.title,
-                             kind: ConnectionStatusChip.bannerKind(row.chip.tone),
-                             showsDot: true)
+                if let waited, ConnectingClock.spins(row.chip) {
+                    // AC-31: a row that spins 30 s says why; the clock runs only while it spins.
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        status(row.chip.stalled(path: row.path, waited: waited()))
+                    }
+                } else {
+                    status(row.chip)
+                }
                 if let n = row.shortcut {
                     Text("⌃⌘\(n)")
                         .font(TTFont.badge)
@@ -166,6 +174,24 @@ struct DevicePickerRowView: View {
                 }
             }
         }
+    }
+
+    /// The state pill plus, when there is one, the reason under it (AC-31: a failed or stalled
+    /// row says why in the picker too, not only in Connection Health).
+    private func status(_ chip: ConnectionChipModel) -> some View {
+        VStack(alignment: .trailing, spacing: TTSpacing.xxxs) {
+            TTStatusPill(text: chip.title,
+                         kind: ConnectionStatusChip.bannerKind(chip.tone),
+                         showsDot: true)
+            if chip.kind == .disconnected || chip.reason != nil, let detail = chip.detail {
+                Text(detail)
+                    .font(TTFont.badge)
+                    .foregroundColor(chip.tone == .error ? .ttError : .ttWarning)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+        }
+        .help(chip.reason ?? chip.text)
     }
 
     private var accessibilityText: String {

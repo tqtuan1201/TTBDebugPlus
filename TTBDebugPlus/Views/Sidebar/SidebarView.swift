@@ -231,60 +231,33 @@ struct SidebarView: View {
     }
 
     // MARK: - Connected Devices
+    /// Live devices are listed by `DevicePickerView` above. This section only lists session
+    /// archives you opened (File ▸ Open Session…), which the picker does not show.
+    private var importedSessions: [DeviceSession] {
+        dataStore.connectedDevices.filter(\.isImported)
+    }
+
+    @ViewBuilder
     private var connectedDevicesSection: some View {
-        VStack(alignment: .leading, spacing: TTSpacing.xs) {
-            HStack {
-                Text("CONNECTED DEVICES")
+        if !importedSessions.isEmpty {
+            VStack(alignment: .leading, spacing: TTSpacing.xs) {
+                Text("OPENED SESSIONS")
                     .font(TTFont.sidebarHeader)
                     .foregroundColor(.ttTextTertiary)
                     .tracking(0.8)
-                
-                Spacer()
-                
-                Text("\(dataStore.onlineDevices.count)")
-                    .font(TTFont.badge)
-                    .foregroundColor(.ttPrimary)
-                    .padding(.horizontal, TTSpacing.xs)
-                    .padding(.vertical, TTSpacing.xxxs)
-                    .background(
-                        Capsule()
-                            .fill(Color.ttPrimary.opacity(0.15))
-                    )
-            }
-            
-            if dataStore.connectedDevices.isEmpty {
-                // No devices — show network hint
-                VStack(alignment: .leading, spacing: TTSpacing.xs) {
-                    HStack(spacing: TTSpacing.sm) {
-                        Image(systemName: AppIcon.connectionOffline)
-                            .font(.ttIcon(TTIcon.lg))
-                            .foregroundColor(.ttTextTertiary)
-                        Text("No devices found")
-                            .font(TTFont.bodySmall)
-                            .foregroundColor(.ttTextTertiary)
-                    }
-                    
-                    Button(action: { appState.selectedTab = .connectionHealth }) {
-                        Text("View Diagnostics →")
-                            .font(TTFont.labelSmall)
-                            .foregroundColor(.ttPrimary)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.leading, TTSpacing.controlHit)
-                }
-                .padding(.vertical, TTSpacing.sm)
-                .padding(.horizontal, TTSpacing.xxs)
-            } else {
-                ForEach(dataStore.connectedDevices) { session in
-                    DeviceRowView(
-                        session: session,
-                        isSelected: dataStore.selectedDeviceId == session.id,
-                        now: dataStore.uiNow
-                    )
-                    .onTapGesture {
+
+                ForEach(importedSessions) { session in
+                    Button {
                         dataStore.selectedDeviceId = session.id
                         appState.selectedTab = .device
+                    } label: {
+                        DeviceRowView(
+                            session: session,
+                            isSelected: dataStore.selectedDeviceId == session.id,
+                            now: dataStore.uiNow
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -296,7 +269,7 @@ struct SidebarView: View {
             ForEach(SidebarSection.allCases) { section in
                 SidebarItemView(
                     section: section,
-                    isSelected: appState.selectedSidebarItem == section,
+                    isSelected: Self.section(for: appState.selectedTab) == section,
                     badge: badgeCount(for: section)
                 ) {
                     withAnimation(.easeInOut(duration: 0.2)) {
@@ -315,6 +288,19 @@ struct SidebarView: View {
         }
     }
     
+    /// The highlight follows the open tab, however it was opened (⌘1-7, menu bar, links).
+    static func section(for tab: AppTab) -> SidebarSection? {
+        switch tab {
+        case .device:           return .devices
+        case .console:          return .logs
+        case .network:          return .network
+        case .performance:      return .performance
+        case .devtools:         return .devtools
+        case .connectionHealth: return .connectionHealth
+        case .feedback, .guide: return nil
+        }
+    }
+
     private func badgeCount(for section: SidebarSection) -> Int? {
         switch section {
         case .devices:          return dataStore.onlineDevices.count > 0 ? dataStore.onlineDevices.count : nil
@@ -402,9 +388,9 @@ struct DeviceRowView: View {
             
             Spacer()
 
-            // Connection channel (Phase 9) — Bonjour vs Relay, kept even while offline so the
-            // last-known channel stays visible alongside the status dot below. Hover for the
-            // full "Bonjour (Mạng nội bộ)"-style explanation (ChannelChip's `.help()`).
+            // Connection path (USB / Simulator / Wi-Fi / Relay), kept even while offline so the
+            // last-known path stays visible next to the status dot below. Hover for the full
+            // explanation (ChannelChip's `.help()`).
             ChannelChip(channel: session.connectionChannel, style: .compact)
                 .opacity(online ? 1.0 : 0.45)
 

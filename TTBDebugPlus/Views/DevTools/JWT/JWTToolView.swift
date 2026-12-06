@@ -69,7 +69,7 @@ struct JWTToolView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Color.ttBackground)
-        .frame(minWidth: 760, minHeight: 520)
+        .frame(minWidth: 560, minHeight: 480)
         .onAppear {
             restoreState()
             loadPayloadIfNeeded()
@@ -172,6 +172,8 @@ struct JWTToolView: View {
             } label: {
                 Image(systemName: "xmark").font(TTFont.bodySmall).foregroundColor(.ttTextTertiary)
             }
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
             .buttonStyle(.plain)
         }
         .padding(.horizontal, TTSpacing.chromeInsetH).padding(.vertical, TTSpacing.sm)

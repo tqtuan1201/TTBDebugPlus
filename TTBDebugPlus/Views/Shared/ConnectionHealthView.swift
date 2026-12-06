@@ -67,8 +67,11 @@ struct ConnectionHealthView: View {
                     .foregroundColor(.ttTextSecondary)
             }
             Spacer()
-            Button("Pair with QR…") { connection.startPairing() }
-                .buttonStyle(.ttSecondary)
+            // With no rows, the empty state already offers "Pair with QR…".
+            if !connection.rows.isEmpty {
+                Button("Pair with QR…") { connection.startPairing() }
+                    .buttonStyle(.ttSecondary)
+            }
         }
     }
 
@@ -118,6 +121,7 @@ private struct DeviceHealthCard: View {
     var onUnpair: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppState.self) private var appState
 
     private var ack: Wire.HelloAck? { snapshots.lazy.compactMap(\.helloAck).first }
 
@@ -225,7 +229,10 @@ private struct DeviceHealthCard: View {
     private var actions: some View {
         HStack(spacing: TTSpacing.xs) {
             if !isSelected, !row.needsPairing {
-                Button("Show this device") { connection.selectedDeviceId = row.id }
+                Button("Show this device") {
+                    connection.selectedDeviceId = row.id
+                    appState.selectedTab = .device
+                }
                     .buttonStyle(.ttSecondary)
             }
             if row.needsPairing {

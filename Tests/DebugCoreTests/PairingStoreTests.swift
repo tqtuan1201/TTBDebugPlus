@@ -52,4 +52,27 @@ final class PairingStoreTests: XCTestCase {
         XCTAssertNil(third.secret(for: device), "unpair forgets the secret")
         XCTAssertEqual(third.macId, first.macId)
     }
+
+    /// Debug builds keep pairing in a 0600 file (no keychain prompt per rebuild): it survives
+    /// a relaunch and nobody else can read it.
+    func testFileStoreSurvivesRelaunchAndIsPrivate() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pairing-\(UUID().uuidString)/debug-pairing.json")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let device = UUID()
+        let secret = Data(repeating: 7, count: SessionCrypto.secretSize)
+        let first = try FilePairingStore(url: url)
+        first.save(secret: secret, for: device)
+        first.setAlias("usb:abc", deviceId: device)
+
+        let second = try FilePairingStore(url: url)
+        XCTAssertEqual(second.macId, first.macId)
+        XCTAssertEqual(second.secret(for: device), secret)
+        XCTAssertEqual(second.deviceId(forAlias: "usb:abc"), device)
+        second.removeSecret(for: device)
+        XCTAssertFalse(try FilePairingStore(url: url).isPaired(device))
+
+        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+    }
 }

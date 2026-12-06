@@ -96,6 +96,8 @@ struct NetworkDetailPaneView: View {
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(Color.ttSurface.opacity(0.5)))
                 }
+                .help("Close details")
+                .accessibilityLabel("Close details")
                 .buttonStyle(.plain)
             }
             

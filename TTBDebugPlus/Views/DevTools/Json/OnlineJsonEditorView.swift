@@ -39,14 +39,12 @@ struct OnlineJsonEditorView: View {
                 OnlineJsonEditorRepresentable(bridge: bridge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if viewModel.isProcessing {
-                    ProgressView()
-                        .scaleEffect(0.9)
-                        .padding(TTSpacing.md)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(Color.ttSurface.opacity(0.92))
-                        )
+                // Format / minify / repair run synchronously, so there is no spinner.
+                // A missing or failed editor page is shown instead of failing silently.
+                if let loadError = bridge.loadError {
+                    TTBanner(kind: .error, message: loadError, title: "JSON editor did not load")
+                        .padding(TTSpacing.lg)
+                        .frame(maxWidth: 520)
                 }
             }
 
@@ -174,10 +172,14 @@ struct OnlineJsonEditorView: View {
                         Button(action: { bridge.searchPrevious() }) {
                             Image(systemName: "chevron.up").font(.ttIcon(TTIcon.xs))
                         }
+                        .help("Previous match")
+                        .accessibilityLabel("Previous match")
                         .buttonStyle(.plain)
                         Button(action: { bridge.searchNext() }) {
                             Image(systemName: "chevron.down").font(.ttIcon(TTIcon.xs))
                         }
+                        .help("Next match")
+                        .accessibilityLabel("Next match")
                         .buttonStyle(.plain)
                     }
                     Button(action: {
@@ -460,15 +462,11 @@ struct OnlineJsonEditorView: View {
 
     private func setupBridge() {
         bridge.onContentChanged = { json in
-            if json.hashValue != viewModel.rawJSON.hashValue {
-                // Bridge edits: push undo only on first change of a burst via VM path
-                // Avoid undo spam — treat webview edits as direct assignment with single undo push
-                if viewModel.rawJSON != json {
-                    viewModel.pushUndo()
-                    viewModel.rawJSON = json
-                    contentHash = json.hashValue
-                }
-            }
+            // Web editor edits arrive per keystroke: one undo step per burst of typing.
+            guard viewModel.rawJSON != json else { return }
+            viewModel.pushUndoCoalesced()
+            viewModel.rawJSON = json
+            contentHash = json.hashValue
         }
 
         bridge.onReady = {
@@ -562,6 +560,8 @@ struct OnlineJsonViewerView: View {
                                 .font(.ttIcon(TTIcon.xs))
                                 .foregroundColor(.ttTextSecondary)
                         }
+                        .help("Previous match")
+                        .accessibilityLabel("Previous match")
                         .buttonStyle(.plain)
 
                         Button(action: { bridge.searchNext() }) {
@@ -569,6 +569,8 @@ struct OnlineJsonViewerView: View {
                                 .font(.ttIcon(TTIcon.xs))
                                 .foregroundColor(.ttTextSecondary)
                         }
+                        .help("Next match")
+                        .accessibilityLabel("Next match")
                         .buttonStyle(.plain)
                     }
 
@@ -614,6 +616,8 @@ struct OnlineJsonViewerView: View {
                         .font(.ttIcon(TTIcon.sm))
                         .foregroundColor(.ttTextSecondary)
                 }
+                .help("Collapse levels")
+                .accessibilityLabel("Collapse levels")
                 .menuStyle(.borderlessButton)
                 .frame(width: 24)
             }
@@ -751,6 +755,8 @@ struct OnlineJsonViewerView: View {
 @Observable
 class OnlineJsonEditorBridge: NSObject {
     var isReady: Bool = false
+    /// Set when the bundled editor page is missing or fails to load (shown in the view).
+    var loadError: String? = nil
     var isValid: Bool = true
     var searchMatchCount: Int = 0
     var lineCount: Int = 0
@@ -814,7 +820,7 @@ class OnlineJsonEditorBridge: NSObject {
                 return
             }
         }
-        print("[OnlineJsonEditorBridge] ERROR: Could not find online-json-editor.html")
+        loadError = "online-json-editor.html is missing from the app bundle. Rebuild the app so the WebEditor resources are copied."
     }
 
     private var editorResourceBundles: [Bundle] {
@@ -953,6 +959,7 @@ extension OnlineJsonEditorBridge: WKScriptMessageHandler {
         switch event {
         case "ready":
             isReady = true
+            loadError = nil
             onReady?()
             for cmd in pendingCommands { cmd() }
             pendingCommands.removeAll()
@@ -984,7 +991,11 @@ extension OnlineJsonEditorBridge: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {}
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        print("[OnlineJsonEditorBridge] Navigation failed: \(error.localizedDescription)")
+        loadError = error.localizedDescription
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadError = error.localizedDescription
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

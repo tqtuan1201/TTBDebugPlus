@@ -305,6 +305,15 @@ final class LocalhostServersViewModel {
         }
     }
 
+    /// Called when the app quits: ends every server this app launched, so none is left
+    /// holding a port after DebugKit is gone. Servers we only discovered are left alone.
+    func stopAllOwnedServers() {
+        for (_, process) in processes where process.isRunning {
+            LocalhostProcessController.terminateOwned(process, force: true)
+        }
+        processes.removeAll()
+    }
+
     func stopServer(id: UUID, force: Bool = false) {
         let rt = runtime(for: id)
         updateRuntime(id: id) { $0.state = .stopping }

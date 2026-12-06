@@ -307,6 +307,7 @@ final class DeviceLinkSupervisor: @unchecked Sendable {
             evaluateLiveness()
         case .closed(let cause):
             tracker = l.tracker
+            tracker.settleChunkHold() // a record cut mid-chunk is asked for again (LOW #9)
             // A suspended app went to the background before it said bye: count from then.
             if case .byeReceived(.suspended) = cause, suspendedSince == nil {
                 suspendedSince = l.signals.backgroundSince

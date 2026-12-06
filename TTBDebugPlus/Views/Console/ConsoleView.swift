@@ -11,7 +11,8 @@ import SwiftUI
 struct ConsoleView: View {
     @Environment(AppState.self) var appState
     @Environment(DeviceDataStore.self) var dataStore
-    @State private var viewModel = ConsoleViewModel()
+    /// Owned by the App so the tab keeps its filters, selection and scroll state when you switch away.
+    @Environment(ConsoleViewModel.self) private var viewModel
     @State private var showDetail: Bool = true
     
     var body: some View {
@@ -46,12 +47,9 @@ struct ConsoleView: View {
         .onChange(of: dataStore.selectedDeviceId) {
             viewModel.syncFromDeviceDataStore(dataStore)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .clearConsole)) { _ in
-            viewModel.clearAll()
-            // Source of truth: console only (network capture stays intact)
-            dataStore.clearConsoleLogs()
-        }
-        // Keyboard navigation
+        // Keyboard navigation (needs focus, or the key presses never arrive)
+        .focusable()
+        .focusEffectDisabled()
         .onKeyPress(.upArrow) { selectPrevious(); return .handled }
         .onKeyPress(.downArrow) { selectNext(); return .handled }
         .onKeyPress(.escape) { showDetail = false; return .handled }
@@ -134,7 +132,7 @@ struct ConsoleView: View {
                     .font(.ttIcon(TTIcon.lg))
                     .foregroundColor(.ttTextTertiary)
                 
-                TextField("Filter logs...", text: $viewModel.searchText)
+                TextField("Filter logs...", text: Bindable(viewModel).searchText)
                     .textFieldStyle(.plain)
                     .font(TTFont.bodyMedium)
                     .foregroundColor(.ttTextPrimary)
@@ -145,6 +143,8 @@ struct ConsoleView: View {
                             .font(.ttIcon(TTIcon.lg))
                             .foregroundColor(.ttTextTertiary)
                     }
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
                     .buttonStyle(.plain)
                 }
             }
@@ -281,11 +281,16 @@ struct ConsoleView: View {
                             }
                         }
                     }
-                    .onChange(of: viewModel.entries.count) {
-                        if viewModel.isLiveStreaming, let last = viewModel.filteredEntries.last {
-                            withAnimation {
-                                proxy.scrollTo(last.id, anchor: .bottom)
-                            }
+                    // Follow the newest line. The list is newest-first by default, so the newest
+                    // line is at the top; keyed on the last appended id because the count stops
+                    // changing once the 10 000-line cap is reached.
+                    .onChange(of: viewModel.entries.last?.id) {
+                        guard viewModel.isLiveStreaming, viewModel.selectedEntry == nil || !showDetail else { return }
+                        let rows = viewModel.filteredEntries
+                        let newest = viewModel.sortOrder == .newestFirst ? rows.first : rows.last
+                        guard let newest else { return }
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            proxy.scrollTo(newest.id, anchor: viewModel.sortOrder == .newestFirst ? .top : .bottom)
                         }
                     }
                 }
@@ -412,12 +417,16 @@ struct EntryDetailPanel: View {
                             .font(.ttIcon(TTIcon.lg))
                             .foregroundColor(isCopied ? .ttSuccess : .ttTextSecondary)
                     }
+                    .help("Copy entry")
+                    .accessibilityLabel("Copy entry")
                     .buttonStyle(.ttGhost)
                     
                     Button(action: onClose) {
                         Image(systemName: "xmark")
                             .font(.ttIcon(TTIcon.lg))
                     }
+                    .help("Close details")
+                    .accessibilityLabel("Close details")
                     .buttonStyle(.ttGhost)
                 }
                 
@@ -531,6 +540,7 @@ struct EntryDetailPanel: View {
 
 #Preview {
     ConsoleView()
+        .environment(ConsoleViewModel())
         .environment(AppState())
         .environment(DeviceDataStore())
         .frame(width: 1100, height: 700)

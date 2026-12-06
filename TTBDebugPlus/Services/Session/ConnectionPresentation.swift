@@ -39,6 +39,9 @@ struct ConnectionChipModel: Equatable, Sendable {
     /// Background only: the `DeviceLink.uptime()` stamp the detail counts from. The view
     /// re-reads `at(now:)` on a clock while it is set; nothing new arrives from a suspended app.
     var countsFrom: TimeInterval? = nil
+    /// AC-31: the full "why / what to check" sentence (tooltip, VoiceOver); nil when the
+    /// short `detail` already says it all.
+    var reason: String? = nil
 
     static let accessibilityLabel = "Connection"
     /// Symbol shown in place of the spinner when Reduce Motion is on.
@@ -46,6 +49,21 @@ struct ConnectionChipModel: Equatable, Sendable {
 
     /// "Title · detail" — what the pill reads.
     var text: String { detail.map { "\(title) · \($0)" } ?? title }
+
+    /// AC-31: a chip that has spun past `ConnectingClock.threshold` stops looking like it is
+    /// still making progress: warning tone, a static glyph, "No answer · 45s", and the
+    /// per-path hint as `reason`. Unchanged while it spins under the threshold or does not spin.
+    func stalled(path: TransportPath?, waited: TimeInterval?) -> ConnectionChipModel {
+        guard ConnectingClock.spins(self), let waited,
+              let hint = ConnectingClock.hint(path: path, waited: waited) else { return self }
+        var m = self
+        m.tone = .warning
+        m.glyph = .symbol("exclamationmark.circle.fill")
+        m.detail = "No answer · \(ConnectionFormat.short(waited))"
+        m.reason = hint
+        m.accessibilityValue = "\(title), \(hint)"
+        return m
+    }
 
     /// The same chip with its count read at `now`; unchanged when it does not count.
     func at(now: TimeInterval) -> ConnectionChipModel {

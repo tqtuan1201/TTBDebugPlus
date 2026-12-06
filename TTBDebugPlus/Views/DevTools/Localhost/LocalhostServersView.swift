@@ -9,7 +9,9 @@ import AppKit
 import SwiftUI
 
 struct LocalhostServersView: View {
-    @State private var viewModel = LocalhostServersViewModel()
+    /// Owned by the App: servers you start keep running (and stay listed) when you leave
+    /// this tool, and the App stops them on quit.
+    @Environment(LocalhostServersViewModel.self) private var viewModel
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,14 +33,14 @@ struct LocalhostServersView: View {
             content
         }
         .background(Color.ttBackground)
-        .frame(minWidth: 760, minHeight: 480)
+        .frame(minWidth: 560, minHeight: 480)
         .onAppear {
             viewModel.onAppear(protectedPorts: protectedPortSet)
         }
         .onDisappear {
             viewModel.onDisappear()
         }
-        .sheet(isPresented: $viewModel.isEditorPresented) {
+        .sheet(isPresented: Bindable(viewModel).isEditorPresented) {
             if let draft = viewModel.editorDraft {
                 LocalhostServerEditorSheet(
                     draft: draft,
@@ -50,7 +52,7 @@ struct LocalhostServersView: View {
                 )
             }
         }
-        .sheet(item: $viewModel.pendingConflict) { conflict in
+        .sheet(item: Bindable(viewModel).pendingConflict) { conflict in
             LocalhostConflictSheet(
                 conflict: conflict,
                 onFreeSoft: { viewModel.resolveConflictByKillingOccupant(soft: true) },
@@ -97,7 +99,7 @@ struct LocalhostServersView: View {
 
     private var toolbar: some View {
         HStack(spacing: TTSpacing.md) {
-            Picker("Pane", selection: $viewModel.pane) {
+            Picker("Pane", selection: Bindable(viewModel).pane) {
                 Text("Live Ports (\(viewModel.livePortsCountLabel))")
                     .tag(LocalhostServersViewModel.Pane.livePorts)
                 Text("My Servers (\(viewModel.myServersCountLabel))")
@@ -178,7 +180,7 @@ struct LocalhostServersView: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundColor(.ttTextSecondary)
                     .font(TTFont.bodyMedium)
-                TextField("Filter name, port, PID…", text: $viewModel.portSearchText)
+                TextField("Filter name, port, PID…", text: Bindable(viewModel).portSearchText)
                     .textFieldStyle(.plain)
                     .font(TTFont.bodySmall)
                 if !viewModel.portSearchText.isEmpty {
@@ -221,7 +223,7 @@ struct LocalhostServersView: View {
                     subtitle: "No ports match “\(viewModel.portSearchText)”. Clear the filter or try another query."
                 )
             } else {
-                List(selection: $viewModel.selectedEndpointID) {
+                List(selection: Bindable(viewModel).selectedEndpointID) {
                     ForEach(viewModel.filteredEndpoints) { endpoint in
                         livePortRow(endpoint)
                             .tag(endpoint.id)

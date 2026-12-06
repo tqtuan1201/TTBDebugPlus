@@ -24,9 +24,7 @@ class JSONEditorViewModel {
             if rawJSON != oldValue {
                 isDirty = true
                 // Persist only reasonably sized payloads to avoid UserDefaults bloat
-                if !suppressPersistence, rawJSON.utf8.count <= 512_000 {
-                    UserDefaults.standard.set(rawJSON, forKey: DefaultsKey.rawJSON)
-                }
+                if !suppressPersistence { schedulePersist() }
                 scheduleValidateAndStats()
             }
         }
@@ -64,7 +62,6 @@ class JSONEditorViewModel {
     var lineCount: Int = 0
     var nodeCount: Int = 0
     var isDirty: Bool = false
-    var isProcessing: Bool = false
 
     // MARK: - Auto Fix Preview
     var pendingRepair: JSONRepairResult? = nil
@@ -85,6 +82,8 @@ class JSONEditorViewModel {
     private var validateTask: Task<Void, Never>?
     private var statsTask: Task<Void, Never>?
     private var bannerTask: Task<Void, Never>?
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
+    @ObservationIgnored private var lastUndoPush: Date = .distantPast
 
     /// Skip UserDefaults write storm when applying large repairs.
     private var suppressPersistence = false
@@ -105,6 +104,27 @@ class JSONEditorViewModel {
         validateTask?.cancel()
         statsTask?.cancel()
         bannerTask?.cancel()
+        persistTask?.cancel()
+    }
+
+    // MARK: - Persistence (debounced)
+
+    /// Typing used to write the whole document to UserDefaults on every keystroke. Write once
+    /// the user pauses instead; `flushPersistence()` covers quitting mid-burst.
+    private func schedulePersist() {
+        persistTask?.cancel()
+        persistTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.flushPersistence()
+        }
+    }
+
+    func flushPersistence() {
+        persistTask?.cancel()
+        persistTask = nil
+        guard rawJSON.utf8.count <= 512_000 else { return }
+        UserDefaults.standard.set(rawJSON, forKey: DefaultsKey.rawJSON)
     }
 
     // MARK: - Indentation
@@ -135,8 +155,6 @@ class JSONEditorViewModel {
     }
 
     func format(showStatus: Bool = true) {
-        isProcessing = true
-        defer { isProcessing = false }
         guard let str = JSONFormatter.prettyPrint(rawJSON, indentation: indentation) else {
             if showStatus { flashStatus("Format failed — fix errors first or use Auto Fix", kind: .error) }
             return
@@ -151,8 +169,6 @@ class JSONEditorViewModel {
     }
 
     func minify(showStatus: Bool = true) {
-        isProcessing = true
-        defer { isProcessing = false }
         guard let str = JSONFormatter.minify(rawJSON) else {
             if showStatus { flashStatus("Minify failed — JSON is invalid", kind: .error) }
             return
@@ -164,8 +180,6 @@ class JSONEditorViewModel {
 
     /// Repair + pretty print. Pass `source` from the live editor (WebView) to avoid stale rawJSON.
     func prepareAutoFormat(source: String? = nil) {
-        isProcessing = true
-        defer { isProcessing = false }
 
         let input = source ?? rawJSON
         // Keep VM in sync with what we are about to repair
@@ -179,8 +193,6 @@ class JSONEditorViewModel {
 
     /// Repair malformed JSON. Prefer calling with live editor text.
     func prepareAutoFix(source: String? = nil) {
-        isProcessing = true
-        defer { isProcessing = false }
 
         let input = source ?? rawJSON
         if let source, source != rawJSON {
@@ -346,6 +358,14 @@ class JSONEditorViewModel {
 
     // MARK: - Undo/Redo
 
+    /// For edits that arrive one keystroke at a time (the web editor): one undo step per
+    /// burst of typing, not one per character.
+    func pushUndoCoalesced(window: TimeInterval = 1.0) {
+        let now = Date()
+        if now.timeIntervalSince(lastUndoPush) > window { pushUndo() }
+        lastUndoPush = now
+    }
+
     func pushUndo() {
         undoStack.append(rawJSON)
         if undoStack.count > maxHistory {
@@ -491,9 +511,6 @@ class JSONEditorViewModel {
     }
 
     private func updateStats(immediate: Bool) {
-        characterCount = rawJSON.count
-        lineCount = rawJSON.isEmpty ? 0 : rawJSON.components(separatedBy: "\n").count
-
         statsTask?.cancel()
         let delay: UInt64 = immediate ? 0 : 150_000_000
         statsTask = Task { @MainActor in
@@ -502,11 +519,14 @@ class JSONEditorViewModel {
             }
             guard !Task.isCancelled else { return }
             let input = rawJSON
-            // Off-main for large graphs
-            let count = await Task.detached(priority: .utility) {
-                JSONFormatter.countNodes(input)
+            // Off-main for large documents: character, line and node counts are all O(n).
+            let (chars, lines, count) = await Task.detached(priority: .utility) {
+                let lines = input.isEmpty ? 0 : input.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
+                return (input.count, lines, JSONFormatter.countNodes(input))
             }.value
             guard !Task.isCancelled else { return }
+            characterCount = chars
+            lineCount = lines
             nodeCount = count
         }
     }

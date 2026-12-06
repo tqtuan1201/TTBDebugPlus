@@ -42,7 +42,7 @@ struct ColorPickerToolView: View {
             }
         }
         .background(Color.ttBackground)
-        .frame(minWidth: 760, minHeight: 480)
+        .frame(minWidth: 560, minHeight: 480)
     }
 
     // MARK: - Toolbar

@@ -85,7 +85,7 @@ struct PermissionsView: View {
                     permissionRow(
                         icon: "network",
                         title: "Network Server",
-                        description: "Incoming connections (Bonjour listener)",
+                        description: "Local connections only: the USB bridge and the built-in relay",
                         granted: true
                     )
                     

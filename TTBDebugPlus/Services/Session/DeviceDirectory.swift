@@ -623,7 +623,14 @@ final class DeviceDirectory: @unchecked Sendable {
             return nil
         }
         if let reason = given.first, given.count == running.count { return .disconnected(reason) }
-        if let failedAt = d.failedAt { return .reconnecting(for: max(0, clock() - failedAt)) }
+        if let failedAt = d.failedAt {
+            // One window for the row, counted from the row's first failure: each path counts
+            // its own window after its own dial, which kept the row "Reconnecting" for 31-37 s
+            // (review LOW #6).
+            let elapsed = max(0, clock() - failedAt)
+            if elapsed > LivenessEvaluator.reconnectWindow { return .disconnected(given.first ?? .noResponse) }
+            return .reconnecting(for: elapsed)
+        }
         for p in running {
             if let s = p.liveness, s.kind != .live { return s }
         }

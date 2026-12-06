@@ -13,6 +13,8 @@ struct JSONQueryView: View {
     @State private var queryPath: String = "$"
     @State private var result: QueryResult = QueryResult(matches: [], error: nil)
     @State private var isQuerying: Bool = false
+    /// Bumped per run; an older query that finishes after a newer one is dropped.
+    @State private var queryGeneration: Int = 0
     @State private var copiedMatchId: UUID? = nil
 
     private enum DefaultsKey {
@@ -111,6 +113,8 @@ struct JSONQueryView: View {
                             .font(.ttIcon(TTIcon.lg))
                             .foregroundColor(.ttTextTertiary)
                     }
+                    .help("Reset query")
+                    .accessibilityLabel("Reset query")
                     .buttonStyle(.plain)
                 }
             }
@@ -315,12 +319,15 @@ struct JSONQueryView: View {
     private func executeQuery() {
         guard !jsonString.isEmpty, !queryPath.isEmpty else { return }
         isQuerying = true
-        
+        queryGeneration += 1
+        let generation = queryGeneration
+
         let input = jsonString
         let path = queryPath
         Task.detached(priority: .userInitiated) {
             let queryResult = JSONQueryEngine.query(input, path: path)
             await MainActor.run {
+                guard generation == queryGeneration else { return }
                 result = queryResult
                 isQuerying = false
             }

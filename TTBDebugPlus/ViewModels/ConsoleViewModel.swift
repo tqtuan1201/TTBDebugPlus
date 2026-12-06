@@ -18,8 +18,26 @@ final class ConsoleViewModel {
         didSet { invalidateFilterCache() }
     }
     var selectedEntry: ConsoleLogEntry? = nil
+    /// Bound to the search field. Filtering uses `appliedSearch`, which follows this after
+    /// a short pause so a 10 000-entry list is not re-filtered on every keystroke.
     var searchText: String = "" {
+        didSet { scheduleSearch() }
+    }
+    private var appliedSearch: String = "" {
         didSet { invalidateFilterCache() }
+    }
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+
+    private func scheduleSearch() {
+        searchTask?.cancel()
+        let text = searchText
+        // Clearing the field applies at once; typing waits 200 ms.
+        if text.isEmpty { appliedSearch = ""; return }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let self, self.searchText == text else { return }
+            self.appliedSearch = text
+        }
     }
     var selectedFilter: LogFilter = .all {
         didSet { invalidateFilterCache() }
@@ -31,20 +49,26 @@ final class ConsoleViewModel {
     
     // Stats — cached to avoid redundant O(n) scans
     var totalCount: Int { entries.count }
-    var errorCount: Int { _cachedErrorCount ?? computeErrorCount() }
-    var warningCount: Int { _cachedWarningCount ?? computeWarningCount() }
+    var errorCount: Int { _ = cacheRevision; return _cachedErrorCount ?? computeErrorCount() }
+    var warningCount: Int { _ = cacheRevision; return _cachedWarningCount ?? computeWarningCount() }
     
     // Cache for filtered entries
-    private var _cachedFilteredEntries: [ConsoleLogEntry]?
-    private var _cachedErrorCount: Int?
-    private var _cachedWarningCount: Int?
+    // Caches are filled from inside `body` reads, so they must not be observed: writing an
+    // observed property during a view update re-invalidates the view.
+    /// Observed stand-in for the unobserved caches below: every cached getter reads it, so a
+    /// view that got a cache hit still re-renders when the cache is invalidated.
+    private var cacheRevision = 0
+    @ObservationIgnored private var _cachedFilteredEntries: [ConsoleLogEntry]?
+    @ObservationIgnored private var _cachedErrorCount: Int?
+    @ObservationIgnored private var _cachedWarningCount: Int?
 
     private let maxEntries = 10_000
-    private var syncedLogIds: Set<String> = []
-    private var syncScopeKey: String?
+    @ObservationIgnored private var syncedLogIds: Set<String> = []
+    @ObservationIgnored private var syncScopeKey: String?
     
     // MARK: - Filtered entries (cached)
     var filteredEntries: [ConsoleLogEntry] {
+        _ = cacheRevision
         if let cached = _cachedFilteredEntries { return cached }
         let result = computeFilteredEntries()
         _cachedFilteredEntries = result
@@ -52,6 +76,7 @@ final class ConsoleViewModel {
     }
     
     private func invalidateFilterCache() {
+        cacheRevision &+= 1
         _cachedFilteredEntries = nil
         _cachedErrorCount = nil
         _cachedWarningCount = nil
@@ -82,11 +107,12 @@ final class ConsoleViewModel {
         }
         
         // Search
-        if !searchText.isEmpty {
+        let query = appliedSearch
+        if !query.isEmpty {
             result = result.filter {
-                $0.message.localizedCaseInsensitiveContains(searchText) ||
-                $0.subsystem.localizedCaseInsensitiveContains(searchText) ||
-                ($0.sourceFile ?? "").localizedCaseInsensitiveContains(searchText)
+                $0.message.localizedCaseInsensitiveContains(query) ||
+                $0.subsystem.localizedCaseInsensitiveContains(query) ||
+                ($0.sourceFile ?? "").localizedCaseInsensitiveContains(query)
             }
         }
         

@@ -131,6 +131,8 @@ final class DeviceLink: @unchecked Sendable {
 
     private var lastHeartbeatAt: TimeInterval = 0
     private var mainLagMs = 0
+    /// Bad-HMAC frames in a row since the last verified one (live only).
+    private var badHmacStreak = 0
     private var appState: Wire.AppState = .active
     private var backgroundSince: TimeInterval?
 
@@ -143,6 +145,9 @@ final class DeviceLink: @unchecked Sendable {
         self._tracker = tracker
         self.secret = config.pairingSecret
     }
+
+    /// Consecutive bad-HMAC frames after live that close the link.
+    static let badHmacCloseThreshold = 3
 
     static func uptime() -> TimeInterval { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
@@ -333,15 +338,40 @@ final class DeviceLink: @unchecked Sendable {
         do {
             try WireCodec.verify(frame, link: config.link, key: sessionKey)
         } catch {
-            Self.log.warning("AC-28: bad HMAC on \(frame.type.rawValue, privacy: .public); closing")
+            // One forged or corrupted frame must not end a working session (an on-path peer
+            // could otherwise close it at will): drop it. Only a run of them means the keys
+            // really differ, and then the link closes with bye{badHmac} as §3.3 says.
+            badHmacStreak += 1
+            guard badHmacStreak >= Self.badHmacCloseThreshold else {
+                Self.log.warning("AC-28: dropped \(frame.type.rawValue, privacy: .public) with bad HMAC (\(self.badHmacStreak, privacy: .public) in a row)")
+                return
+            }
+            Self.log.warning("AC-28: \(self.badHmacStreak, privacy: .public) bad-HMAC frames in a row; closing")
             return finish(.byeSent(.badHmac))
         }
-        let verdict = lock.withLock { _tracker.accept(type: frame.type, seq: frame.seq, handshakeComplete: true) }
+        badHmacStreak = 0
+        let (verdict, seqBefore) = lock.withLock {
+            let before = _tracker.currentLastSeq
+            return (_tracker.accept(type: frame.type, seq: frame.seq, handshakeComplete: true), before)
+        }
         guard verdict.isAccepted else { // §5: drop, do not close
             Self.log.warning("AC-28: dropped \(frame.type.rawValue, privacy: .public) seq \(frame.seq, privacy: .public) (not increasing)")
             return
         }
-        guard let message = try? reader.read(frame) else { return }
+        let message: WireMessage?
+        do {
+            message = try reader.read(frame)
+        } catch {
+            // The frame passed HMAC, so a resend would carry the same bytes: drop it, but say so.
+            Self.log.error("dropped \(frame.type.rawValue, privacy: .public) seq \(frame.seq, privacy: .public): \(String(describing: error), privacy: .public)")
+            return
+        }
+        guard let message else {
+            // A piece of a chunked record: hold the ack below it until the record is whole.
+            if ResumeTracker.isRingType(frame.type) { lock.withLock { _tracker.holdForChunk(before: seqBefore) } }
+            return
+        }
+        if ResumeTracker.isRingType(frame.type) { lock.withLock { _tracker.releaseChunkHold() } }
 
         if ResumeTracker.isRingType(message.type) {
             return ringReceived(message)
@@ -359,8 +389,12 @@ final class DeviceLink: @unchecked Sendable {
             updateAppState(s.state)
             onEvent?(.appState(s.state))
         case .bye:
-            let reason = (try? Wire.decode(Wire.Bye.self, from: message.body))?.reason ?? .stopped
-            finish(.byeReceived(reason))
+            // A signed `bye` whose body cannot be read is not proof the app stopped: treat it as
+            // a protocol error, which re-dials, instead of a fatal `.stopped` (review LOW #10).
+            guard let bye = try? Wire.decode(Wire.Bye.self, from: message.body) else {
+                return finish(.protocolError("unreadable bye"))
+            }
+            finish(.byeReceived(bye.reason))
         case .helloAck, .pairResult, .hello, .pairRequest, .resume, .ack, .heartbeatAck:
             break
         default:

@@ -55,19 +55,23 @@ final class NetworkViewModel {
     var availableDevices: [(id: String, name: String)] = []
     
     // Cache for filtered entries — invalidated on any filter/data change
-    private var _cachedFilteredEntries: [NetworkRequestEntry]?
-    private var _cachedAvailableMethods: [String]?
-    private var _cachedAvailableApps: [(key: String, displayName: String, count: Int)]?
-    private var _cachedAvailableDomains: [(domain: String, count: Int)]?
+    /// Observed stand-in for the unobserved caches below: every cached getter reads it, so a
+    /// view that got a cache hit still re-renders when the cache is invalidated.
+    private var cacheRevision = 0
+    @ObservationIgnored private var _cachedFilteredEntries: [NetworkRequestEntry]?
+    @ObservationIgnored private var _cachedAvailableMethods: [String]?
+    @ObservationIgnored private var _cachedAvailableApps: [(key: String, displayName: String, count: Int)]?
+    @ObservationIgnored private var _cachedAvailableDomains: [(domain: String, count: Int)]?
     
     // Stats — cached to avoid redundant O(n) scans
     var totalRequests: Int { entries.count }
-    var failedRequests: Int { _cachedFailedCount ?? computeFailedCount() }
-    private var _cachedFailedCount: Int?
+    var failedRequests: Int { _ = cacheRevision; return _cachedFailedCount ?? computeFailedCount() }
+    @ObservationIgnored private var _cachedFailedCount: Int?
     private let maxEntries = 10_000
     
     // MARK: - Filtered entries (cached)
     var filteredEntries: [NetworkRequestEntry] {
+        _ = cacheRevision
         if let cached = _cachedFilteredEntries { return cached }
         let result = computeFilteredEntries()
         _cachedFilteredEntries = result
@@ -75,6 +79,7 @@ final class NetworkViewModel {
     }
     
     private func invalidateFilterCache() {
+        cacheRevision &+= 1
         _cachedFilteredEntries = nil
         _cachedFailedCount = nil
         _cachedStats = nil
@@ -176,6 +181,7 @@ final class NetworkViewModel {
     
     // MARK: - Available HTTP methods (dynamic from data)
     var availableMethods: [String] {
+        _ = cacheRevision
         if let cached = _cachedAvailableMethods { return cached }
         let result = Array(Set(entries.map { $0.method.uppercased() })).sorted()
         _cachedAvailableMethods = result
@@ -183,6 +189,7 @@ final class NetworkViewModel {
     }
 
     var availableApps: [(key: String, displayName: String, count: Int)] {
+        _ = cacheRevision
         if let cached = _cachedAvailableApps { return cached }
         let result = Dictionary(grouping: entries, by: \.appFilterKey)
             .map { key, items in
@@ -198,6 +205,7 @@ final class NetworkViewModel {
     }
 
     var availableDomains: [(domain: String, count: Int)] {
+        _ = cacheRevision
         if let cached = _cachedAvailableDomains { return cached }
         let result = Dictionary(grouping: entries, by: \.urlDomain)
             .map { (domain: $0.key, count: $0.value.count) }
@@ -223,9 +231,10 @@ final class NetworkViewModel {
         var errorCount: Int = 0
     }
     
-    private var _cachedStats: AggregatedStats?
+    @ObservationIgnored private var _cachedStats: AggregatedStats?
     
     private var stats: AggregatedStats {
+        _ = cacheRevision
         if let cached = _cachedStats { return cached }
         var s = AggregatedStats()
         for entry in filteredEntries {

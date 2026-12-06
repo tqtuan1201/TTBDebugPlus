@@ -100,8 +100,16 @@ final class SessionController: ObservableObject {
     }
 
     /// Keychain, or an in-memory store for this run when the Keychain cannot be read.
+    /// Debug builds are signed ad hoc, so every rebuild is a new code identity and the login
+    /// keychain would ask "DebugKit wants to use …" on each launch, blocking the window.
+    /// They keep pairing in a 0600 file instead (`FilePairingStore`); Release keeps the Keychain.
     static func defaultStore() -> PairingStore {
-        (try? KeychainPairingStore()) ?? InMemoryPairingStore()
+        #if DEBUG
+        if let store = try? FilePairingStore() { return store }
+        return InMemoryPairingStore()
+        #else
+        return (try? KeychainPairingStore()) ?? InMemoryPairingStore()
+        #endif
     }
 
     // MARK: Lifecycle

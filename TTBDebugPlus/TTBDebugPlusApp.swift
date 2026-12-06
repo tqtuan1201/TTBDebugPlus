@@ -15,6 +15,14 @@ import UniformTypeIdentifiers
 struct TTBDebugPlusApp: App {
     @State private var appState = AppState()
     @State private var storageManager = StorageManager()
+    /// One capture model for the window and the menu bar: screenshots land here whichever
+    /// tab is open, and the Device tab keeps its gallery when you switch away and back.
+    @State private var captureVM = ScreenCaptureViewModel()
+    /// Tab models live here, not in the views, so switching tabs keeps their state.
+    @State private var consoleVM = ConsoleViewModel()
+    @State private var networkVM = NetworkViewModel()
+    @State private var jsonEditorVM: JSONEditorViewModel
+    @State private var localhostVM: LocalhostServersViewModel
     @State private var libraryStore = LibraryStore()
     @State private var tokenStore = TokenStore()
     /// D1: USB / Simulator / LAN / Relay behind the toolbar chip and device picker.
@@ -27,12 +35,22 @@ struct TTBDebugPlusApp: App {
     @AppStorage("appAppearance") private var appearance: String = "system"
     @State private var showWelcome: Bool = false
     @State private var appErrorMessage: String?
-    @State private var didRegisterTerminateObserver = false
 
     init() {
         let connection = ConnectionViewModel(controller: SessionController())
         _connection = State(initialValue: connection)
-        _dataStore = State(initialValue: DeviceDataStore(connection: connection))
+        let dataStore = DeviceDataStore(connection: connection)
+        _dataStore = State(initialValue: dataStore)
+        // AC-2: USB and Simulator devices show up without a click — also when the app
+        // launches with its window closed and only the menu bar item is in use.
+        let jsonEditorVM = JSONEditorViewModel()
+        let localhostVM = LocalhostServersViewModel()
+        _jsonEditorVM = State(initialValue: jsonEditorVM)
+        _localhostVM = State(initialValue: localhostVM)
+        if ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] != "1" {
+            dataStore.start()
+            Self.registerTerminateHandler(dataStore: dataStore, localhostVM: localhostVM, jsonEditorVM: jsonEditorVM)
+        }
     }
 
     var body: some Scene {
@@ -44,6 +62,11 @@ struct TTBDebugPlusApp: App {
                 .environment(libraryStore)
                 .environment(tokenStore)
                 .environment(connection)
+                .environment(captureVM)
+                .environment(consoleVM)
+                .environment(networkVM)
+                .environment(jsonEditorVM)
+                .environment(localhostVM)
                 .environment(DesignSystemConfig.shared)
                 .modelContainer(libraryStore.container)
                 .preferredColorScheme(preferredScheme)
@@ -52,9 +75,6 @@ struct TTBDebugPlusApp: App {
                     if !hasSeenWelcome {
                         showWelcome = true
                     }
-                    registerAppTerminateHandlerIfNeeded()
-                    // AC-2: USB and Simulator devices show up without a click.
-                    dataStore.start()
                 }
                 .sheet(isPresented: $showWelcome) {
                     hasSeenWelcome = true
@@ -95,16 +115,17 @@ struct TTBDebugPlusApp: App {
             }
 
             CommandMenu("Debug") {
+                // One clear: the store (source of truth) and the Console's list. Network stays.
                 Button("Clear Console") {
                     dataStore.clearConsoleLogs()
-                    NotificationCenter.default.post(name: .clearConsole, object: nil)
+                    consoleVM.clearAll()
                 }
                 .keyboardShortcut("k", modifiers: .command)
 
                 Button("Capture Screenshot") {
-                    dataStore.requestScreenshot()
-                    NotificationCenter.default.post(name: .captureScreenshot, object: nil)
+                    captureVM.requestCapture(from: dataStore)
                 }
+                .disabled(dataStore.selectedDevice?.isOnline != true)
                 .keyboardShortcut("c", modifiers: [.command, .shift])
 
                 Divider()
@@ -151,6 +172,8 @@ struct TTBDebugPlusApp: App {
             MenuBarView()
                 .environment(appState)
                 .environment(dataStore)
+                .environment(captureVM)
+                .environment(localhostVM)
                 .environment(connection)
                 .environment(tokenStore)
                 .environment(DesignSystemConfig.shared)
@@ -177,15 +200,23 @@ struct TTBDebugPlusApp: App {
     }
 
     /// End session only on real app quit — not when a single window disappears.
-    private func registerAppTerminateHandlerIfNeeded() {
-        guard !didRegisterTerminateObserver else { return }
-        didRegisterTerminateObserver = true
+    /// Registered once from `init`, so quitting from the menu bar with no window open
+    /// still stops owned servers, saves the JSON draft and closes the sessions.
+    private static func registerTerminateHandler(
+        dataStore: DeviceDataStore,
+        localhostVM: LocalhostServersViewModel,
+        jsonEditorVM: JSONEditorViewModel
+    ) {
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
             queue: .main
-        ) { [dataStore] _ in
-            MainActor.assumeIsolated { dataStore.shutdown() }
+        ) { [dataStore, localhostVM, jsonEditorVM] _ in
+            MainActor.assumeIsolated {
+                localhostVM.stopAllOwnedServers()
+                jsonEditorVM.flushPersistence()
+                dataStore.shutdown()
+            }
         }
     }
 
@@ -202,10 +233,12 @@ struct TTBDebugPlusApp: App {
         panel.canCreateDirectories = true
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                try dataStore.exportSession(target.id, to: url)
-            } catch {
-                appErrorMessage = "Could not export session: \(error.localizedDescription)"
+            Task { @MainActor in
+                do {
+                    try await dataStore.exportSession(target.id, to: url)
+                } catch {
+                    appErrorMessage = "Could not export session: \(error.localizedDescription)"
+                }
             }
         }
     }
@@ -217,10 +250,12 @@ struct TTBDebugPlusApp: App {
         panel.canChooseDirectories = false
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                try dataStore.importSession(from: url)
-            } catch {
-                appErrorMessage = "Could not open session: \(error.localizedDescription)"
+            Task { @MainActor in
+                do {
+                    try await dataStore.importSession(from: url)
+                } catch {
+                    appErrorMessage = "Could not open session: \(error.localizedDescription)"
+                }
             }
         }
     }
@@ -228,7 +263,6 @@ struct TTBDebugPlusApp: App {
 
 // MARK: - Notification Names
 extension Notification.Name {
-    static let clearConsole = Notification.Name("clearConsole")
     static let captureScreenshot = Notification.Name("captureScreenshot")
     static let exportSession = Notification.Name("exportSession")
 }

@@ -210,7 +210,7 @@ final class RelayHubTests: XCTestCase {
         XCTAssertGreaterThan(h.status.forwardedBytes, 0)
         eventually("device keeps one waiting socket") { d.waitingRelaySockets == 1 && h.status.waitingDevices == 1 }
 
-        d.sendTampered()
+        for _ in 0..<DeviceLink.badHmacCloseThreshold { d.sendTampered() }
         eventually("bye badHmac to device") { d.byesFromMac.contains(.badHmac) }
     }
 

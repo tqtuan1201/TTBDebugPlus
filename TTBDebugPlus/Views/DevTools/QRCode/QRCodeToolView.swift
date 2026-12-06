@@ -19,7 +19,8 @@ struct QRCodeToolView: View {
     @AppStorage("devTools.qrCode.textValue") private var textValue = "DebugKit"
     @AppStorage("devTools.qrCode.urlValue") private var urlValue = "https://"
     @AppStorage("devTools.qrCode.wifiSSID") private var wifiSSID = ""
-    @AppStorage("devTools.qrCode.wifiPassword") private var wifiPassword = ""
+    /// Not persisted: a Wi-Fi password must not sit in plain text in the app's preferences.
+    @State private var wifiPassword = ""
     @AppStorage("devTools.qrCode.wifiEncryption") private var wifiEncryption: QRCodeWiFiEncryption = .wpa
     @AppStorage("devTools.qrCode.emailAddress") private var emailAddress = ""
     @AppStorage("devTools.qrCode.emailSubject") private var emailSubject = ""
@@ -58,6 +59,12 @@ struct QRCodeToolView: View {
     }
     
     var body: some View {
+        content
+            // Earlier builds kept the Wi-Fi password in preferences; remove that copy.
+            .onAppear { UserDefaults.standard.removeObject(forKey: "devTools.qrCode.wifiPassword") }
+    }
+
+    private var content: some View {
         HStack(spacing: 0) {
             generatorPanel
                 .frame(width: 360)
@@ -73,7 +80,7 @@ struct QRCodeToolView: View {
                 .frame(width: 320)
         }
         .background(Color.ttBackground)
-        .frame(minWidth: 900, minHeight: 560)
+        .frame(minWidth: 560, minHeight: 480)
     }
     
     // MARK: - Generator

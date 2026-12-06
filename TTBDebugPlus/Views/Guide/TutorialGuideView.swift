@@ -90,7 +90,7 @@ struct TutorialGuideView: View {
 
             HStack(spacing: TTSpacing.lg) {
                 methodCard(
-                    method: .bonjour,
+                    method: .wifi,
                     icon: "antenna.radiowaves.left.and.right",
                     tint: .ttChannelLanForeground,
                     title: "Wi-Fi",
@@ -147,7 +147,7 @@ struct TutorialGuideView: View {
 
     @ViewBuilder
     private func walkthrough(for method: TutorialMethod) -> some View {
-        CardView(title: method == .bonjour ? "WI-FI — 3 STEPS" : "RELAY — 3 STEPS") {
+        CardView(title: method == .wifi ? "WI-FI — 3 STEPS" : "RELAY — 3 STEPS") {
             let methodSteps = steps(for: method)
             VStack(alignment: .leading, spacing: TTSpacing.lg) {
                 ForEach(Array(methodSteps.enumerated()), id: \.offset) { index, step in
@@ -237,7 +237,7 @@ struct TutorialGuideView: View {
 
     private func steps(for method: TutorialMethod) -> [TutorialStep] {
         switch method {
-        case .bonjour:
+        case .wifi:
             return [
                 TutorialStep(
                     title: "Same Wi-Fi",
@@ -246,7 +246,7 @@ struct TutorialGuideView: View {
                 ),
                 TutorialStep(
                     title: "Pair once with a QR",
-                    detail: "On the Mac choose Pair with QR… (device menu or Connection Health). On the iPhone open the Debug Bridge panel → Scan and point the camera at the code. Codes expire after 5 minutes.",
+                    detail: "On the Mac choose Pair with QR… (device menu or Connection Health). On the iPhone open the Debug Bridge screen → “Scan QR to pair over Wi-Fi…” and point the camera at the code. Codes expire after 5 minutes.",
                     icon: "qrcode.viewfinder"
                 ),
                 TutorialStep(
@@ -264,7 +264,7 @@ struct TutorialGuideView: View {
                 ),
                 TutorialStep(
                     title: "Pair with QR",
-                    detail: "Pair with QR… now carries the relay URL. Scan it from the Debug Bridge panel on the iPhone — the same pairing as Wi-Fi.",
+                    detail: "Pair with QR… now carries the relay URL. Scan it from the Debug Bridge screen on the iPhone — the same pairing as Wi-Fi.",
                     icon: "qrcode.viewfinder"
                 ),
                 TutorialStep(
@@ -280,7 +280,7 @@ struct TutorialGuideView: View {
 // MARK: - Model
 
 enum TutorialMethod: Equatable {
-    case bonjour
+    case wifi
     case relay
 }
 

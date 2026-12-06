@@ -157,7 +157,7 @@ struct NetworkStatsView: View {
                                                         .fontWeight(.bold)
                                                     Text("\(item.count)")
                                                         .font(TTFont.codeSmall)
-                                                        .foregroundColor(.white.opacity(0.8))
+                                                        .foregroundColor(.ttTextSecondary)
                                                 }
                                             }
                                         }

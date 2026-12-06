@@ -81,6 +81,8 @@ struct JWTHistoryView: View {
                     Button { search = "" } label: {
                         Image(systemName: "xmark.circle.fill").font(TTFont.bodySmall).foregroundColor(.ttTextTertiary)
                     }
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
                     .buttonStyle(.plain)
                 }
             }
