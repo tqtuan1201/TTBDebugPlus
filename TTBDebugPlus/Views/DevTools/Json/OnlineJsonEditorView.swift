@@ -114,6 +114,11 @@ struct OnlineJsonEditorView: View {
             }
             .keyboardShortcut("f", modifiers: [.command, .shift])
             .opacity(0).frame(width: 0, height: 0)
+            Button("") {
+                if let err = viewModel.validationErrors.first { jumpToError(err) }
+            }
+            .keyboardShortcut("j", modifiers: [.command, .shift])
+            .opacity(0).frame(width: 0, height: 0)
         }
     }
 
@@ -280,6 +285,10 @@ struct OnlineJsonEditorView: View {
                     get: { viewModel.autoFormatOnLoad },
                     set: { viewModel.autoFormatOnLoad = $0 }
                 ))
+                Toggle("Sort Keys on Format", isOn: Binding(
+                    get: { viewModel.sortKeysOnFormat },
+                    set: { viewModel.sortKeysOnFormat = $0 }
+                ))
                 Divider()
                 Picker("Indent", selection: Binding(
                     get: { viewModel.indentation },
@@ -359,17 +368,35 @@ struct OnlineJsonEditorView: View {
     private func errorBannerView(_ err: JSONValidationError) -> some View {
         TTBanner(
             kind: errorBannerKind(err),
-            message: "Line \(err.line), col \(err.column) — \(err.message)",
+            message: err.excerpt.isEmpty ? err.message : "Near: \(err.excerpt)",
+            title: err.excerpt.isEmpty
+                ? "Line \(err.line), col \(err.column)"
+                : "Line \(err.line), col \(err.column) — \(err.message)",
             trailing: AnyView(
-                Button("Auto Fix") {
-                    syncEditorThen { live in viewModel.prepareAutoFix(source: live) }
+                HStack(spacing: TTSpacing.xs) {
+                    Button("Jump to Error") { jumpToError(err) }
+                        .buttonStyle(.ttGhost)
+                        .controlSize(.small)
+                        .help("Move the cursor to line \(err.line), column \(err.column) (⌘⇧J)")
+                    Button("Auto Fix") {
+                        syncEditorThen { live in viewModel.prepareAutoFix(source: live) }
+                    }
+                    .buttonStyle(.ttSecondary)
+                    .controlSize(.small)
                 }
-                .buttonStyle(.ttSecondary)
-                .controlSize(.small)
             )
         )
         .padding(.horizontal, TTSpacing.sm)
         .padding(.vertical, TTSpacing.xxs)
+    }
+
+    /// Errors are reported against the code pane, so switch to it before seeking.
+    private func jumpToError(_ err: JSONValidationError) {
+        if displayMode != "code" {
+            displayMode = "code"
+            bridge.setMode("code")
+        }
+        bridge.gotoPosition(line: err.line, column: err.column)
     }
 
     private func errorBannerKind(_ err: JSONValidationError) -> TTBannerKind {
@@ -845,6 +872,13 @@ class OnlineJsonEditorBridge: NSObject {
     func setMode(_ mode: String) {
         executeWhenReady {
             self.evaluateJS("window.TTBridge.setMode('\(mode)')")
+        }
+    }
+
+    /// Move the code-pane cursor to a 1-based line / UTF-16 column and focus it.
+    func gotoPosition(line: Int, column: Int) {
+        executeWhenReady {
+            self.evaluateJS("window.TTBridge.gotoPosition(\(max(1, line)), \(max(1, column)))")
         }
     }
 

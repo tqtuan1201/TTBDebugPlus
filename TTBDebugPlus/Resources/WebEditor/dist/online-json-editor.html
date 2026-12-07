@@ -656,6 +656,48 @@ body.single-pane .main-container {
 /* Read-only affordance: dim the editable cursor in code mode */
 body.single-pane .ace_cursor { opacity: 0 !important; }
 
+/* ---------- Right pane state (B3) ---------- */
+/* The tree pane never shows data that is not the user's current, valid JSON
+   without saying so: stale = last valid snapshot (dimmed + badge),
+   empty / no-valid = opaque empty state with the reason. */
+#jsoneditor-2 { position: relative; }
+#jsoneditor-2.pane-stale .jsoneditor-outer,
+#jsoneditor-2.pane-stale .jsoneditor-navigation-bar { opacity: 0.4; filter: grayscale(0.6); }
+.pane-state {
+  display: none;
+  position: absolute;
+  z-index: 5;
+  font: 500 12px -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #CBD5E1;
+}
+#jsoneditor-2.pane-stale .pane-state.stale-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  top: 42px; right: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(245,158,11,0.16);
+  border: 1px solid rgba(245,158,11,0.45);
+  color: #FBBF24;
+  pointer-events: none;
+}
+#jsoneditor-2.pane-empty .pane-state.empty-state,
+#jsoneditor-2.pane-novalid .pane-state.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  inset: 0;
+  background: #1E293B;
+  text-align: center;
+  padding: 24px;
+}
+.empty-state .es-icon { font: 600 20px ui-monospace, Menlo, monospace; color: #64748B; }
+.empty-state .es-title { font-size: 13px; color: #E2E8F0; }
+.empty-state .es-detail { color: #94A3B8; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 700px) {
   .main-container {
@@ -752,7 +794,16 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
   </div>
 
   <!-- Right Editor (Tree) -->
-  <div class="main-editor" id="jsoneditor-2"></div>
+  <div class="main-editor" id="jsoneditor-2">
+    <div class="pane-state stale-badge" role="status">
+      <span aria-hidden="true">◷</span><span>Stale · last valid JSON</span>
+    </div>
+    <div class="pane-state empty-state" role="status">
+      <div class="es-icon" aria-hidden="true">{ }</div>
+      <div class="es-title"></div>
+      <div class="es-detail"></div>
+    </div>
+  </div>
 
 </div>
 
@@ -785,19 +836,79 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
   });
 
   // ── Helper Functions (from main.js) ──
+  // ── Source of truth (B4) ──
+  // `lastText` is the exact text the user is working on. Code/preview modes
+  // read it from the editor; tree mode cannot hold text, so it is kept here.
+  var lastText = '';
+  var hasValidSnapshot = false;
+
+  // Tree mode cannot hold empty text (setText('') throws); the opaque
+  // empty-state overlay covers the pane, so an empty object is enough.
+  function clearEditor(ed) {
+    try { ed.setText(''); } catch (e) { ed.set({}); }
+  }
+
+  function indentValue() {
+    return parseInt(!compactFlag ? $('#indent-select').val() : 0);
+  }
+
+  function readEditor1Text() {
+    if (editor1.getMode() === 'tree') {
+      try { return JSON.stringify(editor1.get(), null, indentValue()); } catch (e) { return lastText; }
+    }
+    return editor1.getText();
+  }
+
+  // state: 'ok' | 'stale' | 'empty' | 'novalid'
+  function setPane2State(state) {
+    var pane = document.getElementById('jsoneditor-2');
+    if (!pane) return;
+    pane.classList.remove('pane-stale', 'pane-empty', 'pane-novalid');
+    if (state === 'ok') return;
+    pane.classList.add('pane-' + state);
+    var title = pane.querySelector('.es-title');
+    var detail = pane.querySelector('.es-detail');
+    if (state === 'empty') {
+      title.textContent = 'No JSON yet';
+      detail.textContent = 'Paste or open JSON on the left to see the tree.';
+    } else if (state === 'novalid') {
+      title.textContent = 'Waiting for valid JSON';
+      detail.textContent = 'Fix the error on the left — the tree updates when the JSON parses.';
+    }
+  }
+
   function updatePreview1() {
+    lastText = readEditor1Text();
+    if (!lastText.trim()) {
+      hasValidSnapshot = false;
+      setPane2State('empty');
+      notifySwift('contentChanged', { source: 'editor1', valid: true });
+      return;
+    }
     editor1.validate().then(function(value) {
-      if (!value.length && live_editing) {
-        editor2.setText(JSON.stringify(editor1.get(), null, parseInt(!compactFlag ? $('#indent-select').val() : 0)));
+      var valid = !value.length;
+      if (valid && live_editing) {
+        try {
+          editor2.setText(JSON.stringify(editor1.get(), null, indentValue()));
+          hasValidSnapshot = true;
+          setPane2State('ok');
+        } catch (e) {
+          valid = false;
+        }
       }
-      notifySwift('contentChanged', { source: 'editor1', valid: !value.length });
+      if (!valid) setPane2State(hasValidSnapshot ? 'stale' : 'novalid');
+      notifySwift('contentChanged', { source: 'editor1', valid: valid });
     });
   }
 
   function updatePreview2() {
     editor2.validate().then(function(value) {
       if (!value.length && live_editing) {
-        editor1.setText(JSON.stringify(editor2.get(), null, parseInt(!compactFlag ? $('#indent-select').val() : 0)));
+        // An edit made in the tree rewrites the code pane (tree holds values, not text).
+        editor1.setText(JSON.stringify(editor2.get(), null, indentValue()));
+        lastText = readEditor1Text();
+        hasValidSnapshot = true;
+        setPane2State('ok');
       }
       notifySwift('contentChanged', { source: 'editor2', valid: !value.length });
     });
@@ -824,6 +935,8 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
       var jsonContent = editor1.get();
       compactFlag = !indentFlag;
       editor2.setText(JSON.stringify(jsonContent, null, parseInt(indentFlag ? $('#indent-select').val() : "0")));
+      hasValidSnapshot = true;
+      setPane2State('ok');
     } else {
       showValidationToast(value);
     }
@@ -932,18 +1045,7 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
   };
   var editor2 = new JSONEditor(container2, options2);
 
-  // Initial JSON
-  var initialJson = {
-    "Array": [1, 2, 3],
-    "Boolean": true,
-    "Null": null,
-    "Number": 123,
-    "Object": {"a": "b", "c": "d"},
-    "String": "Hello World"
-  };
-
-  editor1.set(initialJson);
-  editor2.set(initialJson);
+  // Start empty — never show sample data the user did not load (B3).
 
   // Editor settings
   var fontSize = 14, indent = 2, compactFlag = false;
@@ -954,6 +1056,8 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
 
   addMenus(editor1_mode, 'jsoneditor-1');
   addMenus(editor2_mode, 'jsoneditor-2');
+  clearEditor(editor1); // code mode otherwise starts with "{}"
+  setPane2State('empty');
 
   // ── Event Handlers ──
 
@@ -965,6 +1069,11 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
     if ($(this).hasClass('mode-code')) mode = 'code';
     else if ($(this).hasClass('mode-tree')) mode = 'tree';
     else mode = 'preview';
+    if (editor === editor1) {
+      // Same path as Swift so leaving tree restores the user's exact text (B2/B4).
+      window.TTBridge.setMode(mode);
+      return;
+    }
     editor.setMode(mode);
     addMenus(mode, editor_id);
     $(this).parent('.mode-parent').find('.active').removeClass('active');
@@ -1027,6 +1136,7 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
   // Copy between editors
   $('#copy2Left').click(function() {
     editor1.set(editor2.get());
+    updatePreview1(); // set() fires no onChange: refresh lastText + tell Swift
   });
   $('#copy2Right').click(function() {
     editor1.validate().then(function(value) {
@@ -1168,33 +1278,59 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
         if (encodeType === 'base64') {
           jsonStr = decodeBase64UTF8(jsonStr);
         }
+        lastText = jsonStr || '';
+        if (!lastText.trim()) {
+          clearEditor(editor1);
+          clearEditor(editor2);
+          hasValidSnapshot = false;
+          setPane2State('empty');
+          notifySwift('contentLoaded', { size: 0, valid: true });
+          return;
+        }
         var parsed = JSON.parse(jsonStr);
         // Large-payload guard: tree mode builds a DOM node per value and is
         // slow for 10k+ entries. Route big docs to jsoneditor's fast,
         // virtualized 'preview' mode instead.
         var big = jsonStr.length > LARGE_JSON_THRESHOLD;
-        editor1.set(parsed);
         if (big && editor1.getMode() === 'tree') {
           editor1.setMode('preview'); addMenus('preview', 'jsoneditor-1');
         }
-        editor2.set(parsed);
+        // Editor: text modes keep the exact text (key order, `1.0`, escapes) (B2/B4).
+        // Read-only viewers (Network, Console, Library) keep the pretty display.
+        var viewer = document.body.classList.contains('single-pane');
+        if (viewer || editor1.getMode() === 'tree') editor1.set(parsed); else editor1.setText(jsonStr);
         if (big && editor2.getMode() === 'tree') {
           editor2.setMode('preview'); addMenus('preview', 'jsoneditor-2');
         }
+        if (editor2.getMode() === 'tree') editor2.set(parsed); else editor2.setText(jsonStr);
+        hasValidSnapshot = true;
+        setPane2State('ok');
         notifySwift('contentLoaded', { size: jsonStr.length, valid: true, large: big });
       } catch(e) {
-        // If not valid JSON, set as text
+        // Not valid JSON: show the text as-is. A loaded document is a new
+        // document, so the previous tree is not its snapshot — clear it.
+        // Tree mode cannot show invalid text, so open the code view where the error can be fixed.
+        if (editor1.getMode() === 'tree') this.setMode('code');
         editor1.setText(jsonStr);
+        clearEditor(editor2);
+        hasValidSnapshot = false;
+        setPane2State('novalid');
         notifySwift('contentLoaded', { size: jsonStr.length, valid: false });
       }
     },
 
+    // Exact text the user sees — Swift validates/format this, never a re-stringified copy (B4).
     getContent: function() {
-      try {
-        return JSON.stringify(editor1.get(), null, parseInt($('#indent-select').val()));
-      } catch(e) {
-        return editor1.getText();
-      }
+      return editor1.getMode() === 'tree' ? lastText : editor1.getText();
+    },
+
+    // Move the code cursor to a 1-based line / UTF-16 column (F0.1 Jump to error).
+    gotoPosition: function(line, column) {
+      if (editor1.getMode() !== 'code') this.setMode('code');
+      var ace = editor1.aceEditor;
+      if (!ace) return;
+      ace.gotoLine(Math.max(1, line), Math.max(0, column - 1), true);
+      ace.focus();
     },
 
     getContentBase64: function() {
@@ -1203,7 +1339,12 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
 
     setMode: function(mode) {
       if (['code', 'tree', 'preview'].includes(mode)) {
+        var fromTree = editor1.getMode() === 'tree';
         editor1.setMode(mode);
+        // jsoneditor re-stringifies when leaving tree; put the user's exact text back.
+        // Read-only viewers keep jsoneditor's pretty text.
+        var viewer = document.body.classList.contains('single-pane');
+        if (fromTree && mode !== 'tree' && lastText && !viewer) editor1.setText(lastText);
         addMenus(mode, 'jsoneditor-1');
         // Re-apply read-only — switching to code mode recreates the Ace editor.
         if (document.body.classList.contains('single-pane') && editor1.aceEditor) {

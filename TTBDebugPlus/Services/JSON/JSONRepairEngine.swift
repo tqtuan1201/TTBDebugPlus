@@ -71,39 +71,36 @@ struct JSONRepairResult: Equatable, Sendable {
 
 struct JSONParseIssue: Equatable, Sendable {
     let line: Int
+    /// 1-based UTF-16 column (same unit as the Ace editor).
     let column: Int
     let message: String
     let friendlyMessage: String
+    /// UTF-8 byte offset of the error, for editors that seek by offset.
+    var offset: Int = 0
+    /// One-line snippet around the error with `⟶` marking the spot.
+    var excerpt: String = ""
 }
 
 // MARK: - Validation
 
+/// Strict RFC 8259 validation (same grammar as JS `JSON.parse`): no trailing
+/// commas, no comments; fragments (`"x"`, `1`) are allowed.
 enum JSONValidator {
-    /// Parse JSON; returns nil on success, issue on failure.
+    /// Returns nil on success, issue on failure.
     /// Empty / whitespace-only is treated as "no content" (not an error).
     static func validate(_ text: String) -> JSONParseIssue? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        guard let data = text.data(using: .utf8) else {
-            return JSONParseIssue(
-                line: 1, column: 1,
-                message: "Invalid UTF-8 encoding",
-                friendlyMessage: "Text is not valid UTF-8. Re-paste as plain text."
-            )
-        }
-        do {
-            _ = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
-            return nil
-        } catch let error as NSError {
-            let desc = error.localizedDescription
-            let (line, col) = position(in: text, errorDescription: desc)
-            return JSONParseIssue(
-                line: line,
-                column: col,
-                message: desc,
-                friendlyMessage: friendlyMessage(from: desc, line: line, column: col)
-            )
-        }
+        guard case .failure(let error) = JSONStrictParser.parse(text) else { return nil }
+        let (line, column) = JSONSourcePosition.lineColumn(in: text, byteOffset: error.offset)
+        return JSONParseIssue(
+            line: line,
+            column: column,
+            message: error.message,
+            friendlyMessage: "Line \(line), column \(column): \(error.message)",
+            offset: error.offset,
+            excerpt: JSONSourcePosition.excerpt(in: text, byteOffset: error.offset)
+        )
     }
 
     static func isValid(_ text: String) -> Bool {
@@ -116,120 +113,32 @@ enum JSONValidator {
     static func isValidOrEmpty(_ text: String) -> Bool {
         validate(text) == nil
     }
-
-    static func friendlyMessage(from desc: String, line: Int, column: Int) -> String {
-        let lower = desc.lowercased()
-        if lower.contains("unexpected end") || lower.contains("eof") {
-            return "Unexpected end of JSON at line \(line). A closing brace `}` or bracket `]` may be missing."
-        }
-        if lower.contains("trailing comma") || (lower.contains("comma") && lower.contains("}")) {
-            return "Trailing comma near line \(line), column \(column). Remove the last comma before `}` or `]`."
-        }
-        if lower.contains("expected") && lower.contains("\"") {
-            return "Expected a string key near line \(line), column \(column). Object keys must be double-quoted."
-        }
-        if lower.contains("invalid escape") {
-            return "Invalid escape sequence near line \(line), column \(column). Use `\\\\`, `\\\"`, `\\n`, or `\\uXXXX`."
-        }
-        if lower.contains("number") {
-            return "Invalid number near line \(line), column \(column). Check decimals, leading zeros, or incomplete values."
-        }
-        if lower.contains("character") || lower.contains("token") {
-            return "Unexpected token near line \(line), column \(column). Check quotes, commas, and brackets."
-        }
-        return "Invalid JSON near line \(line), column \(column): \(desc)"
-    }
-
-    static func position(in json: String, errorDescription: String) -> (Int, Int) {
-        let lines = json.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-
-        if let lineMatch = errorDescription.range(of: #"line\s+(\d+)"#, options: .regularExpression) {
-            let lineStr = errorDescription[lineMatch].filter(\.isNumber)
-            let line = Int(lineStr) ?? 1
-            var col = 1
-            if let colMatch = errorDescription.range(of: #"column\s+(\d+)"#, options: .regularExpression) {
-                col = Int(errorDescription[colMatch].filter(\.isNumber)) ?? 1
-            }
-            return (max(1, line), max(1, col))
-        }
-
-        if let range = errorDescription.range(of: #"character\s+\(?(\d+)"#, options: .regularExpression) {
-            let numStr = errorDescription[range].filter(\.isNumber)
-            if let offset = Int(numStr), offset > 0 {
-                var current = 0
-                for (idx, line) in lines.enumerated() {
-                    let lineLen = line.utf8.count + 1
-                    if current + lineLen > offset {
-                        return (idx + 1, max(1, offset - current + 1))
-                    }
-                    current += lineLen
-                }
-            }
-        }
-
-        return (1, 1)
-    }
 }
 
 // MARK: - Pretty / Minify
 
+/// Token-preserving formatter: key order, number literals (`1.0`), `"a/b"` and
+/// escapes are copied as written. Sorting keys is opt-in.
 enum JSONFormatter {
-    static func prettyPrint(_ text: String, indentation: Int = 2) -> String? {
-        guard JSONValidator.isValid(text),
-              let data = text.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
-              let str = String(data: pretty, encoding: .utf8) else {
-            return nil
-        }
-        let indent = max(1, min(indentation, 8))
-        let base = detectIndentUnit(in: str)
-        guard base > 0, base != indent else { return str }
-
-        let unit = String(repeating: " ", count: indent)
-        return str.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            let s = String(line)
-            let leading = s.prefix(while: { $0 == " " }).count
-            let levels = leading / base
-            return String(repeating: unit, count: levels) + s.dropFirst(leading)
-        }.joined(separator: "\n")
+    static func prettyPrint(_ text: String, indentation: Int = 2, sortKeys: Bool = false) -> String? {
+        run(text, layout: .pretty(indent: indentation), sortKeys: sortKeys)
     }
 
-    private static func detectIndentUnit(in pretty: String) -> Int {
-        for line in pretty.split(separator: "\n") {
-            let leading = line.prefix(while: { $0 == " " }).count
-            if leading > 0 { return leading }
-        }
-        return 2
-    }
-
-    static func minify(_ text: String) -> String? {
-        guard JSONValidator.isValid(text),
-              let data = text.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              let compact = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
-              let str = String(data: compact, encoding: .utf8) else {
-            return nil
-        }
-        return str
+    static func minify(_ text: String, sortKeys: Bool = false) -> String? {
+        run(text, layout: .minified, sortKeys: sortKeys)
     }
 
     static func countNodes(_ text: String) -> Int {
-        guard let data = text.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
-            return 0
-        }
-        return countNodes(obj)
+        guard case .success(let result) = JSONStrictParser.parse(text) else { return 0 }
+        return result.nodeCount
     }
 
-    private static func countNodes(_ value: Any) -> Int {
-        if let dict = value as? [String: Any] {
-            return 1 + dict.values.reduce(0) { $0 + countNodes($1) }
+    private static func run(_ text: String, layout: JSONLayout, sortKeys: Bool) -> String? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              case .success(let result) = JSONStrictParser.parse(text, layout: layout, sortKeys: sortKeys) else {
+            return nil
         }
-        if let arr = value as? [Any] {
-            return 1 + arr.reduce(0) { $0 + countNodes($1) }
-        }
-        return 1
+        return result.output
     }
 }
 
@@ -410,11 +319,11 @@ enum JSONRepairEngine {
     }
 
     /// Repair then pretty-print **only when valid**.
-    static func autoFormat(_ input: String, indentation: Int = 2) -> JSONRepairResult {
+    static func autoFormat(_ input: String, indentation: Int = 2, sortKeys: Bool = false) -> JSONRepairResult {
         let result = repair(input)
         guard result.isValidAfterRepair else { return result }
 
-        guard let pretty = JSONFormatter.prettyPrint(result.repaired, indentation: indentation) else {
+        guard let pretty = JSONFormatter.prettyPrint(result.repaired, indentation: indentation, sortKeys: sortKeys) else {
             return result
         }
         guard pretty != result.repaired else { return result }

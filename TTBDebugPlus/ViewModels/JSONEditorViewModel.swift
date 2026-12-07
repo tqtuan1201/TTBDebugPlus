@@ -16,6 +16,7 @@ class JSONEditorViewModel {
         static let sourceLabel = "devTools.jsonEditor.sourceLabel"
         static let indentation = "jsonIndentation"
         static let autoFormatOnLoad = "devTools.jsonEditor.autoFormatOnLoad"
+        static let sortKeysOnFormat = "devTools.jsonEditor.sortKeysOnFormat"
     }
 
     // MARK: - Editor State
@@ -71,6 +72,11 @@ class JSONEditorViewModel {
     var autoFormatOnLoad: Bool {
         get { UserDefaults.standard.object(forKey: DefaultsKey.autoFormatOnLoad) as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: DefaultsKey.autoFormatOnLoad) }
+    }
+
+    /// Format/Minify keep the original key order unless the user opts in (B2).
+    var sortKeysOnFormat: Bool = UserDefaults.standard.bool(forKey: DefaultsKey.sortKeysOnFormat) {
+        didSet { UserDefaults.standard.set(sortKeysOnFormat, forKey: DefaultsKey.sortKeysOnFormat) }
     }
 
     // MARK: - Undo/Redo
@@ -155,7 +161,7 @@ class JSONEditorViewModel {
     }
 
     func format(showStatus: Bool = true) {
-        guard let str = JSONFormatter.prettyPrint(rawJSON, indentation: indentation) else {
+        guard let str = JSONFormatter.prettyPrint(rawJSON, indentation: indentation, sortKeys: sortKeysOnFormat) else {
             if showStatus { flashStatus("Format failed — fix errors first or use Auto Fix", kind: .error) }
             return
         }
@@ -169,7 +175,7 @@ class JSONEditorViewModel {
     }
 
     func minify(showStatus: Bool = true) {
-        guard let str = JSONFormatter.minify(rawJSON) else {
+        guard let str = JSONFormatter.minify(rawJSON, sortKeys: sortKeysOnFormat) else {
             if showStatus { flashStatus("Minify failed — JSON is invalid", kind: .error) }
             return
         }
@@ -187,7 +193,7 @@ class JSONEditorViewModel {
             rawJSON = source
         }
 
-        let result = JSONRepairEngine.autoFormat(input, indentation: indentation)
+        let result = JSONRepairEngine.autoFormat(input, indentation: indentation, sortKeys: sortKeysOnFormat)
         presentRepairResult(result, emptySuccess: "Already valid & formatted")
     }
 
@@ -202,7 +208,7 @@ class JSONEditorViewModel {
         var result = JSONRepairEngine.repair(input)
         // Pretty only when fully valid — never pretty-print invalid output
         if result.isValidAfterRepair,
-           let pretty = JSONFormatter.prettyPrint(result.repaired, indentation: indentation),
+           let pretty = JSONFormatter.prettyPrint(result.repaired, indentation: indentation, sortKeys: sortKeysOnFormat),
            pretty != result.repaired {
             var fixes = result.fixes
             fixes.append(JSONRepairFix(kind: .prettyPrint, description: "Applied pretty-print formatting"))
@@ -242,14 +248,16 @@ class JSONEditorViewModel {
                     ?? "Auto Fix could not produce valid JSON",
                 kind: .error
             )
-            // Still surface diagnostics in validation panel
-            if let issue = JSONValidator.validate(result.repaired) {
+            // Surface diagnostics for the text in the editor — the partial
+            // repair is not applied, so its positions would point elsewhere.
+            if let issue = JSONValidator.validate(result.original) {
                 validationErrors = [
                     JSONValidationError(
                         line: issue.line,
                         column: issue.column,
-                        message: issue.friendlyMessage,
-                        severity: .error
+                        message: issue.message,
+                        severity: .error,
+                        excerpt: issue.excerpt
                     )
                 ]
                 isValid = false
@@ -318,8 +326,9 @@ class JSONEditorViewModel {
                 JSONValidationError(
                     line: issue.line,
                     column: issue.column,
-                    message: issue.friendlyMessage,
-                    severity: .error
+                    message: issue.message,
+                    severity: .error,
+                    excerpt: issue.excerpt
                 )
             ]
         } else {

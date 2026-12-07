@@ -181,6 +181,8 @@ struct JSONValidationError: Identifiable {
     let column: Int
     let message: String
     let severity: Severity
+    /// One-line snippet with `⟶` at the error spot (empty when unknown).
+    var excerpt: String = ""
     
     enum Severity {
         case error, warning
