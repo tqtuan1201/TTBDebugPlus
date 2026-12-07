@@ -21,6 +21,13 @@ struct OnlineJsonEditorView: View {
     @State private var isSearching = false
     @State private var localSearch = ""
     @FocusState private var searchFocused: Bool
+    @AppStorage(JSONViewFontSize.defaultsKey) private var fontSize: Int = JSONViewFontSize.defaultValue
+    @AppStorage(JSONPaneLayout.defaultsKey) private var layoutRaw: String = JSONPaneLayout.split.rawValue
+
+    private var layout: JSONPaneLayout { JSONPaneLayout(stored: layoutRaw) }
+    private var layoutBinding: Binding<JSONPaneLayout> {
+        Binding(get: { layout }, set: { setLayout($0) })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -60,6 +67,13 @@ struct OnlineJsonEditorView: View {
                 bridge.setContent(newValue)
             }
         }
+        .onChange(of: fontSize) { _, newValue in bridge.setFontSize(newValue) }
+        // Shared preference: every open editor (DevTools window, menu bar) follows it.
+        .onChange(of: layoutRaw) { _, newValue in bridge.setLayout(JSONPaneLayout(stored: newValue)) }
+        // Invalid JSON can only be fixed in the code pane — never leave it hidden.
+        .onChange(of: bridge.isValid) { _, valid in
+            if !valid && !layout.showsCode { setLayout(.split) }
+        }
         .sheet(isPresented: $viewModel.showRepairPreview) {
             if let pending = viewModel.pendingRepair {
                 JSONAutoFixPreviewSheet(
@@ -95,10 +109,7 @@ struct OnlineJsonEditorView: View {
             Button("") { viewModel.redo() }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .opacity(0).frame(width: 0, height: 0)
-            Button("") {
-                isSearching = true
-                DispatchQueue.main.async { searchFocused = true }
-            }
+            Button("") { openSearch() }
             .keyboardShortcut("f", modifiers: .command)
             .opacity(0).frame(width: 0, height: 0)
             Button("") { viewModel.copy() }
@@ -119,7 +130,40 @@ struct OnlineJsonEditorView: View {
             }
             .keyboardShortcut("j", modifiers: [.command, .shift])
             .opacity(0).frame(width: 0, height: 0)
+            // Font size (F1.7): ⌘= larger, ⌘− smaller, ⌘0 reset.
+            Button("") { fontSize = JSONViewFontSize.step(fontSize, by: 1) }
+                .keyboardShortcut("=", modifiers: .command)
+                .opacity(0).frame(width: 0, height: 0)
+            Button("") { fontSize = JSONViewFontSize.step(fontSize, by: -1) }
+                .keyboardShortcut("-", modifiers: .command)
+                .opacity(0).frame(width: 0, height: 0)
+            Button("") { fontSize = JSONViewFontSize.defaultValue }
+                .keyboardShortcut("0", modifiers: .command)
+                .opacity(0).frame(width: 0, height: 0)
+            // Pane layout (F1.8): ⌥⌘1 split, ⌥⌘2 code only, ⌥⌘3 tree only.
+            ForEach(Array(JSONPaneLayout.allCases.enumerated()), id: \.element) { index, option in
+                Button("") { setLayout(option) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .option])
+                    .opacity(0).frame(width: 0, height: 0)
+            }
         }
+    }
+
+    /// Persist the pane layout; `.onChange(of: layoutRaw)` applies it to the web view.
+    /// Exactly one of the two panes may be hidden.
+    private func setLayout(_ next: JSONPaneLayout) {
+        guard next != layout else {
+            bridge.setLayout(next) // re-apply: repairs a web view that missed an update
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.12)) { layoutRaw = next.rawValue }
+    }
+
+    /// Search runs in the code pane (Ace), so bring it back when it is hidden.
+    private func openSearch() {
+        if !layout.showsCode { setLayout(.split) }
+        isSearching = true
+        DispatchQueue.main.async { searchFocused = true }
     }
 
     /// Pull latest text from WKWebView before any repair/format action.
@@ -204,10 +248,7 @@ struct OnlineJsonEditorView: View {
                         .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.ttBorder.opacity(0.3)))
                 )
             } else {
-                toolIcon("magnifyingglass", help: "Search (⌘F)") {
-                    isSearching = true
-                    DispatchQueue.main.async { searchFocused = true }
-                }
+                toolIcon("magnifyingglass", help: "Search (⌘F)") { openSearch() }
             }
 
             Divider().frame(height: 16)
@@ -270,6 +311,11 @@ struct OnlineJsonEditorView: View {
 
             Spacer(minLength: 8)
 
+            JSONFontSizeControl(fontSize: $fontSize)
+            JSONPaneLayoutPicker(layout: layoutBinding)
+
+            Divider().frame(height: 16)
+
             toolIcon("doc.on.clipboard", help: "Paste") { viewModel.paste() }
             toolIcon("doc.on.doc", help: "Copy (⌘⇧C)") { viewModel.copy() }
             toolIcon("trash", help: "Clear", disabled: viewModel.isEmpty) { viewModel.clear() }
@@ -317,6 +363,8 @@ struct OnlineJsonEditorView: View {
 
     private func modeButton(_ mode: String, icon: String, label: String) -> some View {
         Button(action: {
+            // The mode drives the left pane; bring it back if it is hidden.
+            if !layout.showsCode { setLayout(.split) }
             withAnimation(.easeInOut(duration: 0.12)) {
                 displayMode = mode
                 bridge.setMode(mode)
@@ -392,6 +440,7 @@ struct OnlineJsonEditorView: View {
 
     /// Errors are reported against the code pane, so switch to it before seeking.
     private func jumpToError(_ err: JSONValidationError) {
+        if !layout.showsCode { setLayout(.split) }
         if displayMode != "code" {
             displayMode = "code"
             bridge.setMode("code")
@@ -498,6 +547,8 @@ struct OnlineJsonEditorView: View {
 
         bridge.onReady = {
             bridge.setEditable(true)
+            bridge.setFontSize(fontSize)
+            bridge.setLayout(layout)
             bridge.setMode(displayMode)
             if !viewModel.rawJSON.isEmpty {
                 contentHash = viewModel.rawJSON.hashValue
@@ -522,6 +573,7 @@ struct OnlineJsonViewerView: View {
     @State private var searchText: String = ""
     @State private var isCopied: Bool = false
     @State private var contentHash: Int = 0
+    @AppStorage(JSONViewFontSize.defaultsKey) private var fontSize: Int = JSONViewFontSize.defaultValue
 
     var body: some View {
         VStack(spacing: 0) {
@@ -547,6 +599,8 @@ struct OnlineJsonViewerView: View {
                 bridge.setContent(newValue)
             }
         }
+        // The editor's font size applies to every viewer, live.
+        .onChange(of: fontSize) { _, newValue in bridge.setFontSize(newValue) }
     }
 
     private var viewerToolbar: some View {
@@ -769,6 +823,7 @@ struct OnlineJsonViewerView: View {
     private func setupBridge() {
         bridge.onReady = {
             bridge.setEditable(false)
+            bridge.setFontSize(fontSize)
             bridge.setMode(displayMode)
             if !jsonString.isEmpty {
                 contentHash = jsonString.hashValue
@@ -879,6 +934,21 @@ class OnlineJsonEditorBridge: NSObject {
     func gotoPosition(line: Int, column: Int) {
         executeWhenReady {
             self.evaluateJS("window.TTBridge.gotoPosition(\(max(1, line)), \(max(1, column)))")
+        }
+    }
+
+    /// Shared JSON font size (px) for the Ace code pane, the tree and the preview. Clamped 10…24.
+    func setFontSize(_ size: Int) {
+        let pixels = JSONViewFontSize.clamped(size)
+        executeWhenReady {
+            self.evaluateJS("window.TTBridge.setFontSize(\(pixels))")
+        }
+    }
+
+    /// Which panes are visible: split, code only (left) or tree only (right).
+    func setLayout(_ layout: JSONPaneLayout) {
+        executeWhenReady {
+            self.evaluateJS("window.TTBridge.setLayout('\(layout.rawValue)')")
         }
     }
 

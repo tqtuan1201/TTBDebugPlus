@@ -104,6 +104,8 @@ The **iOS app listens, the Mac connects** — there is no server to start on the
 ### 🛠 Dev Tools — JSON Editor
 - Professional JSON Editor with Code, Tree, Graph, and Split views
 - Syntax highlighting, search, format, minify, and diff
+- Adjustable font size (10–24 px, shared by the editor and every JSON viewer): `Aa` toolbar popover, ⌘= / ⌘− / ⌘0
+- Show both panes or only one: Split / Code only / Tree only, ⌥⌘1 / ⌥⌘2 / ⌥⌘3
 
 ### 🖥 Dev Tools — Localhost Servers
 - Discover TCP listeners on your Mac (port, PID, process name)

@@ -11,6 +11,9 @@
 <link rel="stylesheet" href="sweetalert2-dark.min.css">
 
 <style>
+/* F1.7: one font size for code, tree and preview — set by TTBridge.setFontSize (Swift owns the value). */
+:root { --json-font-size: 14px; }
+
 /* ============================================
    Icon set — crisp inline-SVG masks (Feather-style)
    Color comes from `currentColor` via background-color,
@@ -388,7 +391,7 @@ div.jsoneditor-outer {
 .ace_editor, .ace-jsoneditor {
   background: #0F172A !important;
   color: #F8FAFC !important;
-  font-size: 14px !important;
+  font-size: var(--json-font-size) !important;
   font-family: ui-monospace, 'SF Mono', Menlo, Monaco, monospace !important;
 }
 
@@ -440,13 +443,27 @@ div.jsoneditor td,
 div.jsoneditor textarea,
 div.jsoneditor th,
 div.jsoneditor-field,
-div.jsoneditor-value {
-  font-size: 14px;
+div.jsoneditor-value,
+div.jsoneditor-readonly,
+div.jsoneditor-separator,
+table.jsoneditor-values {
+  font-size: var(--json-font-size) !important;
   font-family: ui-monospace, 'SF Mono', Menlo, Monaco, monospace !important;
 }
 
 div.jsoneditor-field {
   color: #60A5FA !important;
+}
+
+/* F1.7: keys never wrap mid-word; rows scale with --json-font-size */
+div.jsoneditor-field {
+  white-space: nowrap !important;
+  word-break: keep-all !important;
+}
+div.jsoneditor-tree div.jsoneditor-field,
+div.jsoneditor-tree div.jsoneditor-value,
+div.jsoneditor-tree div.jsoneditor-readonly {
+  line-height: 1.4 !important;
 }
 
 div.jsoneditor-value.jsoneditor-string {
@@ -517,8 +534,9 @@ div.jsoneditor td.jsoneditor-tree {
 .jsoneditor pre.jsoneditor-preview {
   background: #0F172A !important;
   color: #F8FAFC !important;
-  font-size: 14px !important;
+  font-size: var(--json-font-size) !important;
   font-family: ui-monospace, 'SF Mono', Menlo, Monaco, monospace !important;
+  line-height: 1.5 !important;
 }
 
 /* Search box dark */
@@ -546,6 +564,8 @@ div.jsoneditor td.jsoneditor-tree {
   background: #1E293B !important;
   border-color: rgba(51,65,85,0.3) !important;
   color: #94A3B8 !important;
+  /* bars have a fixed height: follow the font size, capped so text fits */
+  font-size: min(var(--json-font-size), 16px) !important;
 }
 
 /* Status bar */
@@ -553,6 +573,7 @@ div.jsoneditor td.jsoneditor-tree {
   background: #1E293B !important;
   border-color: rgba(51,65,85,0.3) !important;
   color: #64748B !important;
+  font-size: min(calc(var(--json-font-size) - 2px), 14px) !important;
 }
 
 /* Validation errors */
@@ -698,6 +719,16 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
 .empty-state .es-title { font-size: 13px; color: #E2E8F0; }
 .empty-state .es-detail { color: #94A3B8; }
 
+/* ---------- Layout (F1.8) ---------- */
+/* split = both panes; left = code only; right = tree only. Set by TTBridge.setLayout.
+   The copy controller only makes sense with both panes, so it hides in single layouts. */
+body.layout-left #controller,
+body.layout-right #controller,
+body.layout-left #jsoneditor-2,
+body.layout-right #jsoneditor-1 { display: none !important; }
+body.layout-left #jsoneditor-1,
+body.layout-right #jsoneditor-2 { flex: 1 1 100% !important; min-width: 0 !important; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 700px) {
   .main-container {
@@ -781,16 +812,6 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
       <span>Search</span>
     </button>
 
-    <!-- Font size -->
-    <span class="ctrl-label">Font</span>
-    <div class="ctrl-row">
-      <button class="ctrl-btn" id="decrease-font" title="Smaller">
-        <i class="fas fa-minus"></i>
-      </button>
-      <button class="ctrl-btn" id="increase-font" title="Larger">
-        <i class="fas fa-plus"></i>
-      </button>
-    </div>
   </div>
 
   <!-- Right Editor (Tree) -->
@@ -887,7 +908,9 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
     }
     editor1.validate().then(function(value) {
       var valid = !value.length;
-      if (valid && live_editing) {
+      if (valid && live_editing && layout === 'left') {
+        treeDirty = true; // tree hidden: skip the rebuild, resync when shown
+      } else if (valid && live_editing) {
         try {
           editor2.setText(JSON.stringify(editor1.get(), null, indentValue()));
           hasValidSnapshot = true;
@@ -1050,9 +1073,9 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
   // Editor settings
   var fontSize = 14, indent = 2, compactFlag = false;
   var live_editing = true, activeEditor;
-
-  $('.ace_editor').css('font-size', fontSize + 'px');
-  $('.jsoneditor-preview').css('font-size', fontSize + 'px');
+  // F1.8: 'split' | 'left' (code only) | 'right' (tree only). While the tree is
+  // hidden it is not rebuilt on every keystroke; `treeDirty` resyncs it on show.
+  var layout = 'split', treeDirty = false;
 
   addMenus(editor1_mode, 'jsoneditor-1');
   addMenus(editor2_mode, 'jsoneditor-2');
@@ -1099,39 +1122,19 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
     });
   });
 
-  // Font size
+  // Font size (F1.7) — Swift owns the value (10–24) and calls TTBridge.setFontSize.
+  // One CSS variable drives code, tree and preview, so nodes created later
+  // (expand, mode switch) pick it up too; Ace must re-measure its glyphs.
   function applyFontSize() {
-    var fs = fontSize + 'px';
-    // Code editor
-    $('.ace_editor').css('font-size', fs);
-    // Preview mode
-    $('.jsoneditor-preview').css('font-size', fs);
-    // Tree mode — all cells, fields, values, separators
-    $('div.jsoneditor td').css('font-size', fs);
-    $('div.jsoneditor-field').css('font-size', fs);
-    $('div.jsoneditor-value').css('font-size', fs);
-    $('div.jsoneditor-readonly').css('font-size', fs);
-    $('div.jsoneditor-separator').css('font-size', fs);
-    $('div.jsoneditor textarea').css('font-size', fs);
-    $('div.jsoneditor th').css('font-size', fs);
-    // Navigation bar, status bar
-    $('.jsoneditor-navigation-bar').css('font-size', fs);
-    $('.jsoneditor-statusbar').css('font-size', Math.max(10, fontSize - 2) + 'px');
-    // Tree values table
-    $('table.jsoneditor-values').css('font-size', fs);
-    // Resize ace editors to recalculate layout
-    if (editor1.aceEditor) editor1.aceEditor.resize();
-    if (editor2.aceEditor) editor2.aceEditor.resize();
+    document.documentElement.style.setProperty('--json-font-size', fontSize + 'px');
+    [editor1, editor2].forEach(function(ed) {
+      if (ed.aceEditor) { ed.aceEditor.setFontSize(fontSize + 'px'); ed.aceEditor.resize(true); }
+    });
   }
 
-  $('#increase-font').click(function() {
-    if (fontSize < 28) fontSize += 1;
-    applyFontSize();
-  });
-  $('#decrease-font').click(function() {
-    if (fontSize > 8) fontSize -= 1;
-    applyFontSize();
-  });
+  function resizeAce() {
+    [editor1, editor2].forEach(function(ed) { if (ed.aceEditor) ed.aceEditor.resize(true); });
+  }
 
   // Copy between editors
   $('#copy2Left').click(function() {
@@ -1350,6 +1353,7 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
         if (document.body.classList.contains('single-pane') && editor1.aceEditor) {
           try { editor1.aceEditor.setReadOnly(true); } catch (e) {}
         }
+        applyFontSize(); // a new Ace instance must measure the current size
         notifySwift('modeChanged', { mode: mode });
       }
     },
@@ -1370,6 +1374,30 @@ body.single-pane .ace_cursor { opacity: 0 !important; }
       } catch (e) {
         console.log('[TTBridge] setEditable failed:', e);
       }
+    },
+
+    // F1.7 — px is clamped to 10…24 (bad saved values fall back safely).
+    setFontSize: function(px) {
+      var n = parseInt(px, 10);
+      if (isNaN(n)) n = 14;
+      fontSize = Math.min(24, Math.max(10, n));
+      applyFontSize();
+      return fontSize;
+    },
+
+    // F1.8 — 'split' | 'left' | 'right'; anything else means split.
+    setLayout: function(next) {
+      if (['split', 'left', 'right'].indexOf(next) < 0) next = 'split';
+      var treeWasHidden = layout === 'left';
+      layout = next;
+      document.body.classList.remove('layout-left', 'layout-right');
+      if (next !== 'split') document.body.classList.add('layout-' + next);
+      if (treeWasHidden && next !== 'left' && treeDirty) {
+        treeDirty = false;
+        updatePreview1(); // rebuild the tree once from the current text
+      }
+      resizeAce(); // Ace keeps its old size after display:none → visible
+      return layout;
     },
 
     search: function(term) {
