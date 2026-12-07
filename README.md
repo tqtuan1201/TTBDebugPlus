@@ -15,8 +15,9 @@ View logs, inspect network requests, export to Postman, analyze API performance,
 | **Platform (Native)** | macOS 14.0+ (this repo — SwiftUI) |
 | **Platform (KMP)** | macOS 11.0+, Windows 10+, Linux — [KMP Desktop Edition](https://github.com/tttrung430/ttbdebugplus) |
 | **Architecture** | SwiftUI / Compose Multiplatform + Bonjour (mDNS) + WebSocket |
-| **iOS SDK** | Included in [TTBaseUIKit](https://github.com/tqtuan1201/TTBaseUIKit) (v2.3.0+) |
-| **Download** | [DebugKit-Installer.dmg](https://github.com/tqtuan1201/TTBDebugPlus/blob/dev/apps-build-dmg/DebugKit-Installer.dmg) (always latest on `dev`) |
+| **Version** | 2.0.0 (build 15) — DebugKit 2.0, Wire v1 |
+| **iOS SDK** | Included in [TTBaseUIKit](https://github.com/tqtuan1201/TTBaseUIKit) **v3.0.0+** (iOS 15+). Apps on SDK 2.x need DebugKit 1.x. |
+| **Download** | [DebugKit-Installer.dmg](https://github.com/tqtuan1201/TTBDebugPlus/blob/dev/apps-build-dmg/DebugKit-Installer.dmg) (always latest on `dev`; still 1.2.1 until the notarized 2.0.0 build is published) |
 | **Documentation** | [Official Docs](https://tqtuan1201.github.io/public/docs/ttbaseuikit/ttbdebugplus.html) |
 
 ---
